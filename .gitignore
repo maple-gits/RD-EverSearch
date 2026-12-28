@@ -1,0 +1,22 @@
+# ---------- 构建产物（体积大且可一键重建，不提交） ----------
+/target/
+/installer/target/
+
+# ---------- 测试临时目录 ----------
+/test-run/
+/test-shots/
+
+# 说明：以下路径是「构建输入/发行物」，有意提交进仓库：
+#   staging/                 单独编译的 GUI-only / CLI-only 中间产物
+#   installer/staging/       安装程序 include_bytes! 内嵌的 GUI-only ers.exe（缺它无法直接编译安装程序）
+#   installer/LICENSE        安装程序 crate 的许可证副本
+#   dist/                    最终发行物（安装包 exe 与 CLI zip）
+
+# ---------- 编辑器与系统文件 ----------
+.vscode/
+.idea/
+*.swp
+*.swo
+Thumbs.db
+Desktop.ini
+.DS_Store

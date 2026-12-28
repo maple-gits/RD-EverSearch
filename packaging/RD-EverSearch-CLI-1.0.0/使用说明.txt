@@ -1,0 +1,51 @@
+RD-EverSearch 1.0.0 — 命令行版（RD-EverSearch-CLI / Windows x64）
+====================================================================
+
+RD-EverSearch：Rust × 豆包 打造的轻量文件搜索工具（Everything 思路）。
+单文件绿色程序，不需要安装：把 RD-EverSearch-CLI.exe 放到任意文件夹，双击或在终端运行即可。
+本压缩包只包含命令行版本，不含任何图形界面组件（图形版请使用 RD-EverSearch-Setup-1.0.0.exe）。
+
+快速开始
+--------
+1. 直接双击 RD-EverSearch-CLI.exe     → 进入交互式命令行搜索
+2. 也可以在终端（PowerShell / CMD）里使用：
+      .\RD-EverSearch-CLI.exe 报告           一次性搜索：每行输出一个完整路径，可管道给其他命令
+      .\RD-EverSearch-CLI.exe index          重建全部磁盘索引并写入缓存
+      .\RD-EverSearch-CLI.exe --help         查看完整帮助
+
+搜索语法
+--------
+  report 2026            多个词用空格分隔，必须同时满足
+  *.rs  setup?.exe       通配符 * 和 ?
+  ext:pdf                按扩展名过滤（ext:rs,exe 表示多个）
+  is:dir / is:file       只看目录 / 只看文件
+  path:\src\main         在完整路径中匹配（或含 \ 的词）
+  -tmp  -ext:log         排除包含 tmp 的 / 排除某扩展名
+
+常用选项
+--------
+  --fresh, -f            忽略磁盘缓存，强制重新扫描
+  --no-cache             不读取缓存（仍会写缓存）
+  --drives C,D           只索引指定盘符
+  --limit N, -n N        限制条数（一次性搜索默认 100）
+  --all, -a              一次性搜索输出全部命中
+  -h / --help            帮助
+  -V / --version         版本
+
+交互模式
+--------
+  输入关键词回车          搜索并显示前 60 条
+  输入结果编号            在资源管理器中定位该文件/目录
+  :limit N                修改显示条数上限
+  :r                      重新建立索引（忽略缓存）
+  :i                      查看各盘索引信息
+  :h                      帮助
+  :q                      退出
+
+权限与缓存
+----------
+  以管理员身份运行时，程序直接读取 NTFS 主文件表（MFT），全盘索引通常 1 秒内完成；
+  普通权限下自动回退为多线程目录遍历，同样可用。首次运行会自动建立索引并写入
+  %LOCALAPPDATA%\RD-EverSearch 缓存，之后启动秒开。索引只保存在本机，不联网，也不会上传数据。
+
+文件大小：RD-EverSearch-CLI.exe 约 515 KB，零外部依赖。

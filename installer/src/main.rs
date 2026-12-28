@@ -310,14 +310,15 @@ const VK_ESCAPE: i32 = 0x1B;
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
-const C_PAPER: u32 = rgb(251, 250, 247);
-const C_INK: u32 = rgb(24, 25, 28);
-const C_MUTED: u32 = rgb(108, 106, 100);
-const C_HAIR: u32 = rgb(231, 227, 218);
-const C_PANEL: u32 = rgb(243, 240, 233);
-const C_PANEL_HOVER: u32 = rgb(237, 233, 224);
-const C_ACCENT: u32 = rgb(192, 73, 43);
-const C_ACCENT_DARK: u32 = rgb(160, 58, 33);
+const C_BG: u32 = rgb(242, 243, 245);
+const C_CARD: u32 = rgb(255, 255, 255);
+const C_INK: u32 = rgb(17, 24, 39);
+const C_MUTED: u32 = rgb(107, 114, 128);
+const C_HAIR: u32 = rgb(229, 231, 235);
+const C_PANEL: u32 = rgb(255, 255, 255);
+const C_PANEL_HOVER: u32 = rgb(244, 245, 247);
+const C_ACCENT: u32 = rgb(222, 73, 43);
+const C_ACCENT_DARK: u32 = rgb(190, 58, 32);
 
 // 100% DPI 下的基准尺寸
 const WIN_W: i32 = 600;
@@ -798,7 +799,7 @@ fn run_gui(uninstall_mode: bool, dir: PathBuf, opts: Opts) -> Result<(), String>
         let cursor = LoadCursorW(0, 32512 as *const u16);
         let icon = LoadIconW(0, 32512 as *const u16);
         let cls = wide("RDEverSearchSetupWindowClass");
-        let bg = CreateSolidBrush(C_PAPER);
+        let bg = CreateSolidBrush(C_BG);
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
@@ -875,7 +876,7 @@ fn run_gui(uninstall_mode: bool, dir: PathBuf, opts: Opts) -> Result<(), String>
             width: 0,
             height: 0,
             fonts,
-            br_bg: CreateSolidBrush(C_PAPER),
+            br_bg: CreateSolidBrush(C_BG),
             br_panel: CreateSolidBrush(C_PANEL),
             br_panel_hover: CreateSolidBrush(C_PANEL_HOVER),
             br_ink: CreateSolidBrush(C_INK),
@@ -883,7 +884,7 @@ fn run_gui(uninstall_mode: bool, dir: PathBuf, opts: Opts) -> Result<(), String>
             br_accent_dark: CreateSolidBrush(C_ACCENT_DARK),
             pen_null: CreatePen(PS_NULL, 0, 0),
             pen_hair: CreatePen(PS_SOLID, sc(1).max(1), C_HAIR),
-            pen_paper: CreatePen(PS_SOLID, sc(2).max(1), C_PAPER),
+            pen_paper: CreatePen(PS_SOLID, sc(2).max(1), C_CARD),
         });
         let ptr = Box::into_raw(app);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
@@ -1208,7 +1209,7 @@ impl Setup {
         let py = self.sc(196);
         let ph = self.sc(56);
         let panel = RECT { left: pad, top: py, right: w - pad, bottom: py + ph };
-        self.round_fill(hdc, panel, self.sc(10), self.br_panel);
+        self.round_outline(hdc, panel, self.sc(12), self.br_panel, self.pen_hair);
         SelectObject(hdc, self.fonts.label);
         SetTextColor(hdc, C_MUTED);
         let cap = if self.mode == Mode::Install { "安装位置" } else { "卸载位置" };
@@ -1256,7 +1257,7 @@ impl Setup {
         };
         self.round_fill(hdc, pr, self.sc(12), pbrush);
         SelectObject(hdc, self.fonts.button);
-        SetTextColor(hdc, C_PAPER);
+        SetTextColor(hdc, C_CARD);
         let mut rc_pt = RECT { left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom };
         draw_text(hdc, primary_label, &mut rc_pt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 

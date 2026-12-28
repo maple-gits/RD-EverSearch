@@ -1,7 +1,7 @@
 # RD-EverSearch 1.0.0 — Rust × 豆包 的轻量文件搜索
 
-[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-C04A2B)](LICENSE)
-[![Anti-Claude](https://img.shields.io/badge/Anti--Claude-NOT_USED-C04A2B)](ANTI-CLAUDE.md)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-DE492B)](LICENSE)
+[![Anti-Claude](https://img.shields.io/badge/Anti--Claude-NOT_USED-DE492B)](ANTI-CLAUDE.md)
 [![Rust](https://img.shields.io/badge/Rust-2021-18191C?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Windows-x64-0078D4?logo=windows&logoColor=white)](#)
 [![Version](https://img.shields.io/badge/version-1.0.0-18191C)](CHANGELOG.md)
@@ -18,14 +18,14 @@ MFT（主文件表），在内存里建立全盘文件名索引，之后每次�
 
 ![GUI 截图：每个盘一列展示搜索结果](screenshot-gui.png)
 
-> 版本说明：本目录是从初始版 1.0（`E:\R-ProjectAgent\Dou\rust-everything`，v0.3.0 基线）**完整复制出来**再打包的
-> RD-EverSearch 1.0.0 发行工程（本地目录名仍为 `ers-1.0`，仓库名与产品名统一为 `RD-EverSearch`），原目录保持原样、未改动任何文件。
+> 版本说明：本目录是从初始版 1.0 基线（`E:\R-ProjectAgent\Dou\rust-everything`）**完整复制出来**再打包的
+> RD-EverSearch 1.0.0 发行工程（本地目录名仍为 `ers-1.0`，仓库名与产品名统一为 `RD-EverSearch`）。随后按你的要求，`ers-1.0` 与 `rust-everything` 的界面都升级为同一套现代卡片式 UI。
 
 ## 发行物（`dist\` 目录）—— 两个完全独立的版本
 
 | 文件 | 大小 | 说明 |
 | --- | --- | --- |
-| [`dist\RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 730,112 B（约 713 KB） | **图形界面安装版**：双击进入安装向导，装好后桌面 / 开始菜单出现 `RD-EverSearch` 快捷方式，之后打开都是图形化工具；内置卸载程序，写入当前用户（HKCU）卸载登记，无需管理员权限 |
+| [`dist\RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 742,400 B（约 725 KB） | **图形界面安装版**：双击进入安装向导，装好后桌面 / 开始菜单出现 `RD-EverSearch` 快捷方式，之后打开都是图形化工具；内置卸载程序，写入当前用户（HKCU）卸载登记，无需管理员权限 |
 | [`dist\RD-EverSearch-CLI-1.0.0-win64.zip`](dist/RD-EverSearch-CLI-1.0.0-win64.zip) | 269,788 B（约 263 KB） | **命令行版压缩包**：解压即用，内含 `RD-EverSearch-CLI.exe`（526,848 B，约 515 KB）和 `使用说明.txt` |
 | [`dist\SHA256SUMS.txt`](dist/SHA256SUMS.txt) | — | 两个发行物的 SHA-256 校验值 |
 
@@ -37,9 +37,9 @@ MFT（主文件表），在内存里建立全盘文件名索引，之后每次�
 
 | 组件 | 构建命令 | 大小 | 实测二进制核查 |
 | --- | --- | --- | --- |
-| 图形版 `RD-EverSearch.exe`（安装程序内嵌的唯一程序） | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 437,760 B（约 428 KB） | 不含 `RD-EverSearch-CLI` / `交互命令行` / `--fresh` / CLI 帮助 |
+| 图形版 `RD-EverSearch.exe`（安装程序内嵌的唯一程序） | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 450,048 B（约 440 KB） | 不含 `RD-EverSearch-CLI` / `交互命令行` / `--fresh` / CLI 帮助 |
 | 命令行版 `RD-EverSearch-CLI.exe`（zip 内唯一程序） | `cargo build --release --no-default-features --features cli --bin rd-eversearch-cli` | 526,848 B（约 515 KB） | 不含 `RDEverSearchMainWindowClass` / `图形窗口快捷键` / 任何 GDI 窗口代码 |
-| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | `installer\` 独立 crate 编译（`cargo build --release`） | 730,112 B（约 713 KB） | 只内嵌图形版 `RD-EverSearch.exe`，不含 CLI 任何内容 |
+| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | `installer\` 独立 crate 编译（`cargo build --release`） | 742,400 B（约 725 KB） | 只内嵌图形版 `RD-EverSearch.exe`，不含 CLI 任何内容 |
 
 实现方式：`Cargo.toml` 声明 `features = ["gui", "cli"]` 并给两个 bin 设置 `required-features`；
 `src/lib.rs` 用 `#[cfg(feature = "gui")] pub mod gui;`、`#[cfg(feature = "cli")] pub mod cli;` 隔离；
@@ -48,7 +48,7 @@ FFI 只在 `cli` feature 下编译，`build.rs` 的 `build_quiet` 只在 `gui` f
 
 ## 图形界面安装版（RD-EverSearch-Setup-1.0.0.exe）
 
-双击 `RD-EverSearch-Setup-1.0.0.exe` 进入向导（纯 Win32/GDI 自绘，零依赖，与主程序同一套纸面/墨色/朱红视觉）：
+双击 `RD-EverSearch-Setup-1.0.0.exe` 进入向导（纯 Win32/GDI 自绘，零依赖，与主程序同一套冷灰画布 / 白色圆角卡片 / 朱红强调的现代视觉）：
 
 | 步骤 | 行为 |
 | --- | --- |
@@ -109,41 +109,43 @@ RD-EverSearch-CLI.exe --help / -V
 
 ```text
 ┌ RD-EverSearch — 轻量文件搜索 ────────────────────────────────────────┐
-│  搜索文件名（大号输入框，朱红下划线表示焦点）              │
-│  C: 新加卷          63 项 │ D: 新加卷        15 项 │ …     │
-│  ──────────────────────── │ ──────────────────────── │      │
-│  ██ 2020级本科专业人才培… ██ ← 选中行墨色反白             │
-│  printTemplate.pdf  …        ← 粗体文件名 + 灰色目录       │
-│  ...                                                       │
-│ 106 项 · 45.2 ms · 5 个盘     ↑↓ 选择 · ←→ 换列 · Enter 打开…│
-└────────────────────────────────────────────────────────────┘
+│  🔍  *.pdf                                            [ F5 重建 ]  │  ← 白色圆角搜索卡片，焦点朱红描边
+│  ┌───────────┐ ┌───────────┐ ┌───────────┐ ┌───────────┐          │
+│  │ C:  63 项 │ │ D: 15 项  │ │ E: 24 项  │ │ F:  2 项  │  …       │  ← 每盘一张白色圆角卡片，当前列朱红描边
+│  │ 文件名 目录│ │ 文件名 目录│ │ 文件名 目录│ │ ██ 选中行 │          │  ← 选中行墨色圆角胶囊反白
+│  └───────────┘ └───────────┘ └───────────┘ └───────────┘          │
+│ ● 106 项 · 44.6 ms · 5 个盘        [↑↓]选择 [←→]换列 [Enter]打开 … │
+└────────────────────────────────────────────────────────────────────┘
 ```
 
-- **按盘分列**：有几个盘就分几列（固定盘和 U 盘/移动盘都会列出），每列一个盘；
-  列头是大号盘符 + 灰色卷标，右侧对齐显示 `命中数 项`（未输入时显示该盘文件总数），当前列的盘符与底线用朱红标出
+- **按盘分列卡片**：有几个盘就有几张独立白色圆角卡片（固定盘和 U 盘/移动盘都会列出），按盘分列展示；
+  卡片头部是圆角盘符徽标 + 灰色卷标 + 右对齐的 `命中数 项` 胶囊；当前列用朱红徽标 + 朱红描边标出
 - **每行两层信息**：文件名用墨色粗体、从列左侧对齐起笔；所在目录跟在后面用灰色正文。
   名字超长时只截断文件名；目录太长时缩成 `…\最后几级\`；放不下就只留文件名，不会把名字挤没
-- **选中与悬停**：选中行是墨色圆角块反白字，鼠标悬停行有浅暖色底
+- **选中与悬停**：选中行是墨色圆角胶囊反白字，悬停行是浅灰圆角胶囊
 - **实时搜索**：每敲一个字/删一个字就立即重新搜索，底部状态栏显示总命中数与耗时
-- **操作**：`↑ ↓ ← →` 选择结果 / 切换盘列，`Enter` 或双击用默认程序打开，`Esc` 清空，`F5` 重建索引
+- **操作**：`↑ ↓ ← →` 选择结果 / 切换盘列，`Enter` 或双击用默认程序打开，`Esc` 清空，`F5` 重建索引；点击结果后焦点自动回到搜索框
 - **后台建索引**：索引在线程里建立，界面不卡；每就绪一个盘就立刻可搜
-- **空状态有说明**：启动时居中大字“输入文件名，立即搜索”+ 查询语法提示；无结果 / 正在建索引也各有对应文案
+- **现代首页**：启动时居中显示放大镜徽标 + “输入文件名，立即搜索”；下面三枚示例查询胶囊（`*.pdf`、`ext:png is:dir`、`-ext:tmp`）可以直接点击搜索；再下面是一排各盘状态胶囊（绿色点 = 已就绪，朱红点 = 索引中）
+- **无结果 / 建索引中**：同一欢迎区显示对应文案和各盘状态；底部状态栏同步给出进度
 - 可指定只索引哪些盘：`RD-EverSearch.exe --drives E,F`
 
-### 界面设计（v0.3.0 起，沿用到 1.0.0）
+### 界面设计（现代卡片式，冷灰 + 白卡 + 朱红 + 翠绿状态点）
 
-按 `design-taste-frontend` / Taste Skill 2.6 给“多盘并行、键盘优先的文件搜索工具”选了
-**directory（工作区）** 方向：标签与标题对齐、选中项同时用文字和颜色标出、搜索与滚动始终可见，克制装饰。
+按 `design-taste-frontend` / Taste Skill 2.6 的“克制的工具界面”方向重做：去掉纸面感，改为
+悬浮圆角搜索卡片 + 按盘独立的白色圆角卡片 + 胶囊式标签/键帽提示，层级更轻、更现代。
 
 | 项 | 做法 |
 | --- | --- |
-| 底色 / 文字 | 暖纸面 `#FBFAF7` + 墨色 `#18191C`，暖灰 `#6C6A64` 做次级信息，细线 `#E7E3DA` |
-| 信号色 | 只用一种朱红 `#C04A2B`：搜索框焦点底线、当前列盘符和下划线 |
+| 底色 / 文字 | 冷灰画布 `#F2F3F5` + 纯白卡片 `#FFFFFF`，墨色 `#111827`，中性灰 `#6B7280` 做次级信息，细线 `#E5E7EB` |
+| 强调色 | 朱红 `#DE492B`：搜索焦点描边、当前列徽标与卡片描边、示例胶囊悬停；翠绿 `#16A36A` 仅用于「索引就绪」状态点 |
 | 字体 | `Segoe UI Variable Display` + `Segoe UI Variable Text`，中文由 GDI 自动回退微软雅黑 |
-| 层级 | 文件名 15px 粗体墨色；目录 15px 常规灰色；计数 14px 灰色右对齐；盘符 21px 粗体 |
-| 选中 | 墨色圆角块反白（文件名纸白色、目录浅灰），当前列盘符 + 2px 朱红底线 |
+| 层级 | 标题 26px 粗体；文件名 15px 粗体；目录 14px 常规灰；计数/卷标 13px 胶囊；快捷键 12px 键帽 |
+| 选中 | 墨色圆角胶囊反白（文件名纯白、目录浅灰），当前列朱红描边 + 朱红盘符徽标 + 墨色选中行 |
+| 搜索框 | 白色圆角卡片内嵌原生 EDIT（输入法可用），左侧放大镜图标，右侧 `F5 重建` 胶囊；聚焦 2px 朱红描边 |
+| 首页 | 浅朱红圆形放大镜徽标、标题、说明、三枚可点击示例胶囊、各盘状态胶囊（绿点/朱红点/灰点） |
 | 缩放 | `SetProcessDPIAware` + 按系统 DPI 缩放所有尺寸/字体/圆角（本机 150%） |
-| 滚动条 | `SIF_DISABLENOSCROLL` 常驻，结果出现/消失时列宽不跳动 |
+| 滚动条 | 首页自动隐藏，结果页才出现，避免空白页右侧留一条灰轨 |
 
 ![启动首页：空状态提示](screenshot-home.png)
 
@@ -216,7 +218,8 @@ RD-EverSearch/               ← 仓库根（本地目录名 ers-1.0）
 ## 测试与验收记录（1.0.0）
 
 - CLI 单独编译：`RD-EverSearch-CLI.exe -V` → `RD-EverSearch 1.0.0`；zip 解压后一次性查询 `screenshot` 命中 589 项、33.0 ms
-- 安装程序静默全链路（含空格路径 `test-run\final\my apps\RD-EverSearch tool`）：写入 `RD-EverSearch.exe` 437,760 B + `uninstall.exe` 730,112 B；桌面/开始菜单 `RD-EverSearch.lnk` 1354 B，Target 指向安装目录；HKCU `Uninstall\RD-EverSearch` 存在；卸载后安装目录、两个快捷方式、注册表项全部清除
+- 安装程序静默全链路（含空格路径 `test-run\final\my apps\RD-EverSearch tool`）：写入 `RD-EverSearch.exe` 450,048 B + `uninstall.exe` 742,400 B；桌面/开始菜单 `RD-EverSearch.lnk` 1354 B，Target 指向安装目录；HKCU `Uninstall\RD-EverSearch` 存在；卸载后安装目录、两个快捷方式、注册表项全部清除
+- 现代 UI 实测（2026-12-28，150% DPI，窗口 1800×1140 物理像素）：首页欢迎区、`*.pdf` 五盘卡片结果页均已重拍；用鼠标消息点击示例胶囊 `*.pdf` 成功切换到结果页（106 项 · 约 44 ms · 5 个盘）；`cargo test --release` 通过；`build-dist.ps1` 一键重建通过；安装向导色板更新后启动与静默安装/卸载复测通过
 - 安装向导 GUI 流程（150% DPI，900×630 客户区）：点击「安装」→「安装完成」→ 退出；运行安装目录的 `uninstall.exe` → 确认「卸载」→「已卸载」→ 关闭后目录与快捷方式清空
 - 二进制隔离：见上方「两版严格隔离」表格
 

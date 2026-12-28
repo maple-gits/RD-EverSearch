@@ -1,12 +1,13 @@
-//! 原生 Win32 图形界面（零第三方依赖）。
+//! 原生 Win32 图形界面（零第三方依赖）— 现代化卡片式界面。
 //!
-//! 设计方向来自 taste-skill 的「directory」工作区：
-//! 纸面底色 + 墨色文字，一个朱红信号色只用于焦点与当前列；
-//! 表头先写盘符（大号）再写卷标（小号灰字），计数右对齐；
-//! 每行把文件名（墨色加粗）和所在目录（灰字）分层显示；
-//! 选中行是墨色圆角块反白字，不再用蓝底和斑马纹。
+//! 视觉方向：暖白画布 + 纯白圆角卡片 + 墨色文字，朱红作为唯一强调色，
+//! 绿色只用于「索引就绪」状态点。
+//! - 顶部：悬浮圆角搜索卡片（放大镜图标 + 原生 EDIT 输入法支持 + F5 重建胶囊）
+//! - 首页：居中欢迎区（放大镜徽标、标题、可点击的示例查询胶囊、各盘状态胶囊）
+//! - 结果：每个盘一张独立圆角卡片，按盘分列；盘符在圆角徽标里，计数做成胶囊，
+//!   选中行是墨色圆角胶囊反白字，悬停行是浅灰胶囊
+//! - 底部：状态圆点 + 就绪/查询信息，右侧是键帽样式的快捷键提示
 //!
-//! 布局：顶部大号搜索框（原生 EDIT，支持输入法）+ 中间按盘分列的结果区 + 底部状态栏。
 //! 纯 FFI 调用 user32 / gdi32 / kernel32 / shell32，不链接任何运行时库，单个 exe 只有几百 KB。
 #![allow(non_snake_case)]
 
@@ -150,6 +151,7 @@ extern "system" {
     fn LoadCursorW(hInstance: HINSTANCE, lpCursorName: *const u16) -> HCURSOR;
     fn LoadIconW(hInstance: HINSTANCE, lpIconName: *const u16) -> HICON;
     fn SetScrollInfo(hWnd: HWND, nBar: i32, lpsi: *const SCROLLINFO, redraw: i32) -> i32;
+    fn ShowScrollBar(hWnd: HWND, nBar: i32, bShow: i32) -> i32;
     fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) -> isize;
     fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) -> isize;
     fn CallWindowProcW(lpPrevWndFunc: isize, hWnd: HWND, Msg: u32, wParam: WPARAM, lParam: LPARAM) -> LRESULT;
@@ -182,9 +184,13 @@ extern "system" {
     ) -> HFONT;
     fn SelectObject(hdc: HDC, h: isize) -> isize;
     fn DeleteObject(ho: isize) -> i32;
+    fn GetStockObject(i: i32) -> isize;
     fn CreateSolidBrush(color: u32) -> HBRUSH;
     fn CreatePen(iStyle: i32, cWidth: i32, color: u32) -> HPEN;
     fn RoundRect(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32, width: i32, height: i32) -> i32;
+    fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+    fn MoveToEx(hdc: HDC, x: i32, y: i32, lppt: *mut POINT) -> i32;
+    fn LineTo(hdc: HDC, x: i32, y: i32) -> i32;
     fn SetBkMode(hdc: HDC, mode: i32) -> i32;
     fn SetBkColor(hdc: HDC, color: u32) -> u32;
     fn SetTextColor(hdc: HDC, color: u32) -> u32;
@@ -280,7 +286,6 @@ const SB_TOP: i32 = 6;
 const SB_BOTTOM: i32 = 7;
 
 const DT_LEFT: u32 = 0x0;
-const DT_RIGHT: u32 = 0x2;
 const DT_CENTER: u32 = 0x1;
 const DT_VCENTER: u32 = 0x4;
 const DT_SINGLELINE: u32 = 0x20;
@@ -290,6 +295,7 @@ const DT_END_ELLIPSIS: u32 = 0x8000;
 const SRCCOPY: u32 = 0x00CC_0020;
 const TRANSPARENT: i32 = 1;
 const PS_NULL: i32 = 5;
+const NULL_BRUSH_STOCK: i32 = 5;
 const LOGPIXELSX: i32 = 88;
 const TME_LEAVE: u32 = 0x2;
 
@@ -298,28 +304,37 @@ const WM_SETFONT: u32 = 0x0030;
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
-// 纸面、墨色、暖灰、细线、朱红信号色
-const C_PAPER: u32 = rgb(251, 250, 247);
-const C_INK: u32 = rgb(24, 25, 28);
-const C_MUTED: u32 = rgb(108, 106, 100);
-const C_FAINT: u32 = rgb(160, 156, 148);
-const C_HAIR: u32 = rgb(231, 227, 218);
-const C_ACCENT: u32 = rgb(192, 73, 43);
-const C_HOVER: u32 = rgb(242, 239, 232);
-const C_ON_INK_MUTED: u32 = rgb(178, 174, 165);
+// 现代中性色板：冷灰画布 + 纯白卡片 + 墨色文字 + 朱红强调色 + 翠绿就绪状态点
+const C_BG: u32 = rgb(242, 243, 245);
+const C_CARD: u32 = rgb(255, 255, 255);
+const C_INK: u32 = rgb(17, 24, 39);
+const C_MUTED: u32 = rgb(107, 114, 128);
+const C_FAINT: u32 = rgb(156, 163, 175);
+const C_HAIR: u32 = rgb(229, 231, 235);
+const C_ACCENT: u32 = rgb(222, 73, 43);
+const C_ACCENT_SOFT: u32 = rgb(253, 236, 231);
+const C_HOVER: u32 = rgb(244, 245, 247);
+const C_PILL: u32 = rgb(241, 242, 244);
+const C_ON_INK_MUTED: u32 = rgb(184, 188, 196);
+const C_OK: u32 = rgb(22, 163, 106);
 
 // 100% DPI 下的基准尺寸，实际按 DPI 缩放
-const WINDOW_W: i32 = 1180;
-const WINDOW_H: i32 = 720;
-const PAD_X: i32 = 28;
-const SEARCH_H: i32 = 72;
-const HEADER_H: i32 = 54;
-const ROW_H: i32 = 30;
-const FOOTER_H: i32 = 40;
-const COL_GAP: i32 = 28;
+const WINDOW_W: i32 = 1200;
+const WINDOW_H: i32 = 760;
+const PAD_X: i32 = 24;
+const SEARCH_CARD_Y: i32 = 18;
+const SEARCH_CARD_H: i32 = 56;
+const CARD_TOP: i32 = 92;
+const CARD_HEADER_H: i32 = 58;
+const ROW_H: i32 = 34;
+const FOOTER_H: i32 = 48;
+const COL_GAP: i32 = 16;
 const MIN_COL_W: i32 = 160;
 const ROW_INSET: i32 = 10;
+const CARD_INSET: i32 = 8;
 const PER_COL_CAP: usize = 1000;
+
+const SAMPLE_QUERIES: [&str; 3] = ["*.pdf", "ext:png is:dir", "-ext:tmp"];
 
 const FACE_DISPLAY: &str = "Segoe UI Variable Display";
 const FACE_TEXT: &str = "Segoe UI Variable Text";
@@ -338,6 +353,14 @@ enum SlotState {
 struct ColResult {
     total: usize,
     hits: Vec<u32>,
+}
+
+struct HomeLayout {
+    icon_y: i32,
+    title_y: i32,
+    sub_y: i32,
+    chip_y: i32,
+    pill_y: i32,
 }
 
 struct Fonts {
@@ -372,17 +395,26 @@ struct App {
     sel_col: usize,
     sel_row: usize,
     hover: Option<(usize, usize)>,
+    hover_chip: Option<usize>,
     tracking: bool,
     search_focused: bool,
+    sb_shown: bool,
     width: i32,
     height: i32,
     fonts: Fonts,
     br_bg: HBRUSH,
+    br_card: HBRUSH,
     br_ink: HBRUSH,
     br_hair: HBRUSH,
     br_accent: HBRUSH,
     br_hover: HBRUSH,
+    br_pill: HBRUSH,
+    br_accent_soft: HBRUSH,
+    br_ok: HBRUSH,
     pen_null: HPEN,
+    pen_hair: HPEN,
+    pen_accent: HPEN,
+    pen_muted: HPEN,
 }
 
 unsafe fn mk_font(face: &str, px: i32, weight: i32) -> HFONT {
@@ -399,8 +431,8 @@ unsafe fn mk_font(face: &str, px: i32, weight: i32) -> HFONT {
         1,
         0,
         0,
-        5,
         0,
+        5,
         f.as_ptr(),
     )
 }
@@ -437,7 +469,7 @@ pub fn run(drives: Option<Vec<String>>) {
         let cursor = LoadCursorW(0, 32512 as *const u16); // IDC_ARROW
         let icon = LoadIconW(0, 32512 as *const u16); // IDI_APPLICATION
         let class_name = wide("RDEverSearchMainWindowClass");
-        let bg_brush = CreateSolidBrush(C_PAPER);
+        let bg_brush = CreateSolidBrush(C_BG);
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
@@ -491,19 +523,19 @@ pub fn run(drives: Option<Vec<String>>) {
 
         // 字体：Segoe UI Variable（Win11 自带可变字体），中文由 GDI 自动回退到微软雅黑
         let fonts = Fonts {
-            search: mk_font(FACE_DISPLAY, sc(24), 600),
-            drive: mk_font(FACE_DISPLAY, sc(21), 700),
-            title: mk_font(FACE_DISPLAY, sc(24), 700),
+            search: mk_font(FACE_DISPLAY, sc(22), 600),
+            drive: mk_font(FACE_DISPLAY, sc(16), 700),
+            title: mk_font(FACE_DISPLAY, sc(26), 700),
             name: mk_font(FACE_TEXT, sc(15), 700),
-            row: mk_font(FACE_TEXT, sc(15), 400),
-            count: mk_font(FACE_TEXT, sc(14), 400),
+            row: mk_font(FACE_TEXT, sc(14), 400),
+            count: mk_font(FACE_TEXT, sc(13), 400),
             label: mk_font(FACE_TEXT, sc(13), 400),
             sub: mk_font(FACE_TEXT, sc(14), 400),
-            foot: mk_font(FACE_TEXT, sc(14), 400),
-            hint: mk_font(FACE_TEXT, sc(13), 400),
+            foot: mk_font(FACE_TEXT, sc(13), 400),
+            hint: mk_font(FACE_TEXT, sc(12), 400),
         };
 
-        // 搜索框（无边框的原生 EDIT，中文输入法可用；底色与纸面一致）
+        // 搜索框（无边框的原生 EDIT，中文输入法可用；底色与白色搜索卡片一致）
         let edit_cls = wide("EDIT");
         let h_edit = CreateWindowExW(
             0,
@@ -513,7 +545,7 @@ pub fn run(drives: Option<Vec<String>>) {
             0,
             0,
             sc(400),
-            sc(36),
+            sc(34),
             hwnd,
             ID_EDIT as HMENU,
             hinstance,
@@ -544,17 +576,26 @@ pub fn run(drives: Option<Vec<String>>) {
             sel_col: 0,
             sel_row: 0,
             hover: None,
+            hover_chip: None,
             tracking: false,
             search_focused: true,
+            sb_shown: true,
             width: 0,
             height: 0,
             fonts,
-            br_bg: CreateSolidBrush(C_PAPER),
+            br_bg: CreateSolidBrush(C_BG),
+            br_card: CreateSolidBrush(C_CARD),
             br_ink: CreateSolidBrush(C_INK),
             br_hair: CreateSolidBrush(C_HAIR),
             br_accent: CreateSolidBrush(C_ACCENT),
             br_hover: CreateSolidBrush(C_HOVER),
+            br_pill: CreateSolidBrush(C_PILL),
+            br_accent_soft: CreateSolidBrush(C_ACCENT_SOFT),
+            br_ok: CreateSolidBrush(C_OK),
             pen_null: CreatePen(PS_NULL, 0, 0),
+            pen_hair: CreatePen(0, 1, C_HAIR),
+            pen_accent: CreatePen(0, sc(2).max(1), C_ACCENT),
+            pen_muted: CreatePen(0, sc(2).max(1), C_MUTED),
         });
         let ptr = Box::into_raw(app);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
@@ -571,7 +612,7 @@ pub fn run(drives: Option<Vec<String>>) {
         app_ref.width = rc.right - rc.left;
         app_ref.height = rc.bottom - rc.top;
         app_ref.layout_edit();
-        app_ref.update_scrollbar();
+        app_ref.sync_scrollbar();
 
         ShowWindow(hwnd, SW_SHOWNORMAL);
         UpdateWindow(hwnd);
@@ -689,8 +730,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_CTLCOLOREDIT => {
             let hdc = wparam as HDC;
             SetTextColor(hdc, C_INK);
-            SetBkColor(hdc, C_PAPER);
-            app.br_bg as LRESULT
+            SetBkColor(hdc, C_CARD);
+            app.br_card as LRESULT
         }
         WM_COMMAND => {
             let id = (wparam & 0xFFFF) as i32;
@@ -708,19 +749,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             0
         }
         WM_MOUSEWHEEL => {
-            let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;
-            let step = if delta == 0 { 0 } else { (delta / 120) * 3 };
-            app.scroll -= step;
-            app.update_scrollbar();
-            InvalidateRect(hwnd, std::ptr::null(), 0);
+            if app.show_columns() {
+                let delta = ((wparam >> 16) & 0xFFFF) as i16 as i32;
+                let step = if delta == 0 { 0 } else { (delta / 120) * 3 };
+                app.scroll -= step;
+                app.update_scrollbar();
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
             0
         }
         WM_MOUSEMOVE => {
             let x = (lparam & 0xFFFF) as i16 as i32;
             let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-            let hv = app.hit_row(x, y);
-            if hv != app.hover {
+            let hv = if app.show_columns() { app.hit_row(x, y) } else { None };
+            let hc = if app.show_columns() { None } else { app.chip_at(x, y) };
+            if hv != app.hover || hc != app.hover_chip {
                 app.hover = hv;
+                app.hover_chip = hc;
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             if !app.tracking {
@@ -737,8 +782,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_MOUSELEAVE => {
             app.tracking = false;
-            if app.hover.is_some() {
+            if app.hover.is_some() || app.hover_chip.is_some() {
                 app.hover = None;
+                app.hover_chip = None;
                 InvalidateRect(hwnd, std::ptr::null(), 0);
             }
             0
@@ -779,7 +825,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             app.indexing_drive = None;
             app.refresh_results();
-            app.update_scrollbar();
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
         }
@@ -819,11 +864,14 @@ impl App {
         (v * self.scale + 50) / 100
     }
 
-    fn search_h(&self) -> i32 {
-        self.sc(SEARCH_H)
+    fn card_top(&self) -> i32 {
+        self.sc(CARD_TOP)
+    }
+    fn card_bottom(&self) -> i32 {
+        self.height - self.footer_h() - self.sc(12)
     }
     fn header_h(&self) -> i32 {
-        self.sc(HEADER_H)
+        self.sc(CARD_HEADER_H)
     }
     fn row_h(&self) -> i32 {
         self.sc(ROW_H)
@@ -835,13 +883,16 @@ impl App {
         self.sc(PAD_X)
     }
     fn rows_top(&self) -> i32 {
-        self.search_h() + self.header_h()
+        self.card_top() + self.header_h()
     }
     fn rows_bottom(&self) -> i32 {
-        self.height - self.footer_h()
+        self.card_bottom() - self.sc(CARD_INSET)
     }
     fn vis_rows(&self) -> i32 {
         ((self.rows_bottom() - self.rows_top()) / self.row_h()).max(1)
+    }
+    fn show_columns(&self) -> bool {
+        self.query_active && self.total > 0
     }
     fn col_geom(&self) -> (i32, i32) {
         let n = self.slots.len().max(1) as i32;
@@ -855,13 +906,57 @@ impl App {
         let (cw, gap) = self.col_geom();
         self.pad_x() + c as i32 * (cw + gap)
     }
+    fn search_card_rect(&self) -> (i32, i32, i32, i32) {
+        let pad = self.pad_x();
+        let y = self.sc(SEARCH_CARD_Y);
+        (pad, y, self.width - pad, y + self.sc(SEARCH_CARD_H))
+    }
+
+    fn home_layout(&self) -> HomeLayout {
+        let icon_d = self.sc(70);
+        let title_h = self.sc(40);
+        let sub_h = self.sc(24);
+        let chip_h = self.sc(34);
+        let pill_h = self.sc(42);
+        let block = icon_d
+            + self.sc(16)
+            + title_h
+            + self.sc(6)
+            + sub_h
+            + self.sc(16)
+            + chip_h
+            + self.sc(26)
+            + pill_h;
+        let area_top = self.card_top();
+        let area_bottom = self.height - self.footer_h();
+        let y = area_top + ((area_bottom - area_top - block) / 2).max(self.sc(16)) - self.sc(8);
+        let icon_y = y;
+        let title_y = icon_y + icon_d + self.sc(16);
+        let sub_y = title_y + title_h + self.sc(6);
+        let chip_y = sub_y + sub_h + self.sc(16);
+        let pill_y = chip_y + chip_h + self.sc(26);
+        HomeLayout { icon_y, title_y, sub_y, chip_y, pill_y }
+    }
 
     fn layout_edit(&self) {
-        let pad = self.pad_x();
-        let h = self.sc(38);
-        let y = (self.search_h() - h) / 2 + self.sc(1);
+        let (cx0, cy0, cx1, cy1) = self.search_card_rect();
+        let card_h = cy1 - cy0;
+        let edit_h = self.sc(34);
+        let edit_y = cy0 + (card_h - edit_h) / 2;
         unsafe {
-            MoveWindow(self.h_edit, pad, y, (self.width - 2 * pad).max(80), h, 1);
+            let dc = GetDC(self.hwnd);
+            let pill_w = if dc != 0 {
+                let old = SelectObject(dc, self.fonts.hint);
+                let pw = text_w(dc, "F5 重建") + self.sc(22);
+                SelectObject(dc, old);
+                ReleaseDC(self.hwnd, dc);
+                pw
+            } else {
+                self.sc(70)
+            };
+            let left = cx0 + self.sc(52);
+            let right = cx1 - self.sc(14) - pill_w - self.sc(10);
+            MoveWindow(self.h_edit, left, edit_y, (right - left).max(80), edit_h, 1);
         }
     }
 
@@ -881,10 +976,22 @@ impl App {
             ] {
                 DeleteObject(h);
             }
-            for b in [self.br_bg, self.br_ink, self.br_hair, self.br_accent, self.br_hover] {
+            for b in [
+                self.br_bg,
+                self.br_card,
+                self.br_ink,
+                self.br_hair,
+                self.br_accent,
+                self.br_hover,
+                self.br_pill,
+                self.br_accent_soft,
+                self.br_ok,
+            ] {
                 DeleteObject(b);
             }
-            DeleteObject(self.pen_null);
+            for p in [self.pen_null, self.pen_hair, self.pen_accent, self.pen_muted] {
+                DeleteObject(p);
+            }
         }
     }
 
@@ -901,6 +1008,7 @@ impl App {
         self.sel_col = 0;
         self.sel_row = 0;
         self.hover = None;
+        self.hover_chip = None;
         {
             let mut g = self.shared.lock().unwrap();
             for slot in g.iter_mut() {
@@ -908,6 +1016,7 @@ impl App {
             }
         }
         spawn_indexer(self.hwnd, self.shared.clone(), self.drives.clone(), true);
+        self.sync_scrollbar();
         unsafe {
             InvalidateRect(self.hwnd, std::ptr::null(), 0);
         }
@@ -946,6 +1055,7 @@ impl App {
         self.scroll = 0;
         self.sel_row = 0;
         self.hover = None;
+        self.hover_chip = None;
         if self.sel_col >= n {
             self.sel_col = 0;
         }
@@ -960,6 +1070,24 @@ impl App {
                 self.sel_col = c;
             }
         }
+        self.sync_scrollbar();
+    }
+
+    /// 首页隐藏滚动条，结果页显示；显隐变化会改变客户区宽度，需要重新布局搜索框
+    fn sync_scrollbar(&mut self) {
+        let want = self.show_columns();
+        if want != self.sb_shown {
+            self.sb_shown = want;
+            unsafe {
+                ShowScrollBar(self.hwnd, SB_VERT, if want { 1 } else { 0 });
+                let mut rc: RECT = zeroed();
+                GetClientRect(self.hwnd, &mut rc);
+                self.width = rc.right - rc.left;
+                self.height = rc.bottom - rc.top;
+            }
+            self.layout_edit();
+        }
+        self.update_scrollbar();
     }
 
     fn max_rows(&self) -> usize {
@@ -991,6 +1119,9 @@ impl App {
     }
 
     fn on_vscroll(&mut self, wparam: WPARAM) {
+        if !self.show_columns() {
+            return;
+        }
         let code = (wparam & 0xFFFF) as i32;
         let vis = self.vis_rows();
         let cur = self.scroll;
@@ -1030,7 +1161,7 @@ impl App {
     }
 
     fn hit_row(&self, x: i32, y: i32) -> Option<(usize, usize)> {
-        if y < self.rows_top() || y >= self.rows_bottom() {
+        if !self.show_columns() || y < self.rows_top() || y >= self.rows_bottom() {
             return None;
         }
         let c = self.hit_col(x)?;
@@ -1042,24 +1173,87 @@ impl App {
         }
     }
 
+    fn chip_rects(&self, hdc: HDC) -> Vec<(i32, i32, i32, i32)> {
+        let hl = self.home_layout();
+        let chip_h = self.sc(34);
+        let gap = self.sc(10);
+        unsafe {
+            let old = SelectObject(hdc, self.fonts.sub);
+            let total: i32 = SAMPLE_QUERIES
+                .iter()
+                .map(|q| text_w(hdc, q) + self.sc(24))
+                .sum::<i32>()
+                + gap * (SAMPLE_QUERIES.len() as i32 - 1);
+            SelectObject(hdc, old);
+            let mut x = ((self.width - total) / 2).max(self.pad_x());
+            let mut rects = Vec::with_capacity(SAMPLE_QUERIES.len());
+            for q in SAMPLE_QUERIES.iter() {
+                let w = text_w(hdc, q) + self.sc(24);
+                rects.push((x, hl.chip_y, x + w, hl.chip_y + chip_h));
+                x += w + gap;
+            }
+            rects
+        }
+    }
+
+    fn chip_at(&self, x: i32, y: i32) -> Option<usize> {
+        if self.show_columns() {
+            return None;
+        }
+        let hl = self.home_layout();
+        if y < hl.chip_y || y >= hl.chip_y + self.sc(34) {
+            return None;
+        }
+        unsafe {
+            let dc = GetDC(self.hwnd);
+            if dc == 0 {
+                return None;
+            }
+            let rects = self.chip_rects(dc);
+            ReleaseDC(self.hwnd, dc);
+            rects
+                .iter()
+                .position(|&(l, t, r, b)| x >= l && x < r && y >= t && y < b)
+        }
+    }
+
     fn on_click(&mut self, lparam: LPARAM, dbl: bool) {
         let x = (lparam & 0xFFFF) as i16 as i32;
         let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
-        if let Some((col, row)) = self.hit_row(x, y) {
-            self.sel_col = col;
-            self.sel_row = row;
-            unsafe {
-                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+        if self.show_columns() {
+            if let Some((col, row)) = self.hit_row(x, y) {
+                self.sel_col = col;
+                self.sel_row = row;
+                unsafe {
+                    InvalidateRect(self.hwnd, std::ptr::null(), 0);
+                }
+                if dbl {
+                    self.open_selected();
+                }
             }
-            if dbl {
-                self.open_selected();
+            // 点完结果把焦点还给搜索框，继续打字或按方向键都顺手
+            unsafe {
+                SetFocus(self.h_edit);
+            }
+        } else {
+            if !dbl {
+                if let Some(i) = self.chip_at(x, y) {
+                    unsafe {
+                        SetWindowTextW(self.h_edit, wide(SAMPLE_QUERIES[i]).as_ptr());
+                        SetFocus(self.h_edit);
+                    }
+                    return;
+                }
+            }
+            unsafe {
+                SetFocus(self.h_edit);
             }
         }
     }
 
     fn nav(&mut self, code: i32) {
         let n = self.slots.len();
-        if n == 0 {
+        if n == 0 || !self.show_columns() {
             return;
         }
         match code {
@@ -1154,26 +1348,58 @@ impl App {
         let h = self.height;
         SetBkMode(hdc, TRANSPARENT);
 
-        // 纸面底色
+        // 暖白画布
         self.fill(hdc, 0, 0, w, h, self.br_bg);
 
-        let pad = self.pad_x();
-        let search_h = self.search_h();
+        self.draw_search_card(hdc);
+        if self.show_columns() {
+            self.draw_columns(hdc);
+        } else {
+            self.draw_home(hdc);
+        }
+        self.draw_footer(hdc);
+    }
+
+    /// 顶部悬浮搜索卡片：圆角白卡 + 放大镜图标 + 右侧 F5 重建胶囊
+    unsafe fn draw_search_card(&self, hdc: HDC) {
+        let (cx0, cy0, cx1, cy1) = self.search_card_rect();
+        let card_h = cy1 - cy0;
+        let radius = self.sc(16);
+        let pen = if self.search_focused { self.pen_accent } else { self.pen_hair };
+        self.round_box(hdc, cx0, cy0, cx1, cy1, radius, self.br_card, pen);
+
+        // 放大镜图标
+        let icx = cx0 + self.sc(26);
+        let icy = cy0 + card_h / 2;
+        let icon_pen = if self.search_focused { self.pen_accent } else { self.pen_muted };
+        self.draw_magnifier(hdc, icx, icy, self.sc(7), icon_pen);
+
+        // 右侧 F5 重建胶囊
+        SelectObject(hdc, self.fonts.hint);
+        let label = "F5 重建";
+        let pw = text_w(hdc, label) + self.sc(22);
+        let ph = self.sc(26);
+        let px1 = cx1 - self.sc(14);
+        let px0 = px1 - pw;
+        let py0 = cy0 + (card_h - ph) / 2;
+        self.round_box(hdc, px0, py0, px1, py0 + ph, ph / 2, self.br_pill, self.pen_null);
+        SetTextColor(hdc, C_MUTED);
+        let mut rc_p = RECT { left: px0, top: py0, right: px1, bottom: py0 + ph };
+        draw_text(hdc, label, &mut rc_p, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+
+    /// 结果区：每个盘一张独立的圆角卡片，按盘分列
+    unsafe fn draw_columns(&self, hdc: HDC) {
+        let card_top = self.card_top();
+        let card_bottom = self.card_bottom();
+        let header_h = self.header_h();
         let rows_top = self.rows_top();
-        let rows_bottom = self.rows_bottom();
         let row_h = self.row_h();
         let (cw, _gap) = self.col_geom();
         let vis = self.vis_rows();
         let inset = self.sc(ROW_INSET);
+        let card_inset = self.sc(CARD_INSET);
 
-        // ---------- 搜索区下划线：焦点时朱红 2px，失焦时细线 ----------
-        if self.search_focused {
-            self.fill(hdc, pad, search_h - self.sc(2), w - 2 * pad, self.sc(2).max(1), self.br_accent);
-        } else {
-            self.fill(hdc, pad, search_h - 1, w - 2 * pad, 1, self.br_hair);
-        }
-
-        // ---------- 各盘列 ----------
         for c in 0..self.slots.len() {
             let x0 = self.col_x(c);
             let x1 = x0 + cw;
@@ -1181,123 +1407,297 @@ impl App {
             let idx_opt = self.indexes[c].as_ref();
             let ready = self.slots[c] == SlotState::Ready;
 
-            // 表头：盘符（大号）+ 卷标（小号灰字），计数右对齐
-            let (drive_text, count_text) = match self.slots[c] {
-                SlotState::Pending => (self.drives[c].clone(), "等待".to_string()),
-                SlotState::Indexing => (self.drives[c].clone(), "索引中…".to_string()),
-                SlotState::Ready => {
-                    let cnt = if self.query_active {
-                        self.results[c].total
-                    } else {
-                        idx_opt.map(|i| i.len().saturating_sub(1)).unwrap_or(0)
-                    };
-                    (self.drives[c].clone(), format!("{} 项", commas(cnt)))
-                }
-            };
-            let drive_color = if !ready {
-                C_FAINT
-            } else if active {
-                C_ACCENT
-            } else {
-                C_INK
-            };
+            // 卡片底：当前列朱红描边，其余细线描边
+            self.round_box(
+                hdc,
+                x0,
+                card_top,
+                x1,
+                card_bottom,
+                self.sc(16),
+                self.br_card,
+                if active { self.pen_accent } else { self.pen_hair },
+            );
 
-            SelectObject(hdc, self.fonts.count);
-            let count_w = text_w(hdc, &count_text);
-            SetTextColor(hdc, if ready { C_INK } else { C_FAINT });
-            let mut rc_count = RECT {
-                left: x0,
-                top: search_h + self.sc(16),
-                right: x1,
-                bottom: search_h + self.sc(16) + self.sc(24),
+            // 盘符圆角徽标
+            let bs = self.sc(34);
+            let bx = x0 + self.sc(14);
+            let by = card_top + (header_h - bs) / 2;
+            self.round_box(
+                hdc,
+                bx,
+                by,
+                bx + bs,
+                by + bs,
+                self.sc(9),
+                if active { self.br_accent } else { self.br_pill },
+                self.pen_null,
+            );
+            SelectObject(hdc, self.fonts.drive);
+            SetTextColor(hdc, if active { C_CARD } else { C_INK });
+            let mut rc_b = RECT { left: bx, top: by, right: bx + bs, bottom: by + bs };
+            draw_text(
+                hdc,
+                &self.drives[c],
+                &mut rc_b,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+
+            // 命中数胶囊（右对齐）
+            let count_text = match self.slots[c] {
+                SlotState::Pending => "等待".to_string(),
+                SlotState::Indexing => "索引中…".to_string(),
+                SlotState::Ready => format!("{} 项", commas(self.results[c].total)),
             };
+            SelectObject(hdc, self.fonts.count);
+            let cw_text = text_w(hdc, &count_text);
+            let ph = self.sc(24);
+            let pw = cw_text + self.sc(16);
+            let px1 = x1 - self.sc(12);
+            let px0 = (px1 - pw).max(bx + bs + self.sc(44));
+            let py0 = card_top + (header_h - ph) / 2;
+            self.round_box(hdc, px0, py0, px1, py0 + ph, ph / 2, self.br_pill, self.pen_null);
+            SetTextColor(hdc, if ready { C_MUTED } else { C_FAINT });
+            let mut rc_c = RECT { left: px0, top: py0, right: px1, bottom: py0 + ph };
             draw_text(
                 hdc,
                 &count_text,
-                &mut rc_count,
-                DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                &mut rc_c,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
 
-            SelectObject(hdc, self.fonts.drive);
-            let dw = text_w(hdc, &drive_text);
-            SetTextColor(hdc, drive_color);
-            let mut rc_drive = RECT {
-                left: x0,
-                top: search_h + self.sc(12),
-                right: x1,
-                bottom: search_h + self.sc(12) + self.sc(30),
-            };
-            draw_text(hdc, &drive_text, &mut rc_drive, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
+            // 卷标：放在徽标和计数胶囊之间
             if let Some(Some(label)) = self.labels.get(c) {
-                SelectObject(hdc, self.fonts.label);
-                SetTextColor(hdc, if ready { C_MUTED } else { C_FAINT });
-                let lx = x0 + dw + self.sc(8);
-                let rx = (x1 - count_w - self.sc(10)).max(lx);
-                if rx > lx + self.sc(12) {
-                    let mut rc_label = RECT {
-                        left: lx,
-                        top: search_h + self.sc(19),
-                        right: rx,
-                        bottom: search_h + self.sc(19) + self.sc(18),
-                    };
-                    draw_text(
-                        hdc,
-                        label,
-                        &mut rc_label,
-                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-                    );
+                if !label.is_empty() {
+                    SelectObject(hdc, self.fonts.label);
+                    SetTextColor(hdc, if ready { C_MUTED } else { C_FAINT });
+                    let lx = bx + bs + self.sc(10);
+                    let rx = px0 - self.sc(8);
+                    if rx > lx + self.sc(16) {
+                        let mut rc_label = RECT {
+                            left: lx,
+                            top: card_top + self.sc(14),
+                            right: rx,
+                            bottom: card_top + self.sc(14) + self.sc(30),
+                        };
+                        draw_text(
+                            hdc,
+                            label,
+                            &mut rc_label,
+                            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                        );
+                    }
                 }
             }
 
-            // 表头底线：当前列朱红 2px，其余细线 1px
-            if active {
-                self.fill(hdc, x0, rows_top - self.sc(2), cw, self.sc(2).max(1), self.br_accent);
-            } else {
-                self.fill(hdc, x0, rows_top - 1, cw, 1, self.br_hair);
-            }
+            // 表头下方细分隔线
+            self.fill(
+                hdc,
+                x0 + self.sc(12),
+                rows_top - self.sc(6),
+                cw - self.sc(24),
+                1,
+                self.br_hair,
+            );
 
             // 数据行
             let hits = &self.results[c].hits;
             if let Some(idx) = idx_opt {
+                let rx0 = x0 + card_inset;
+                let rx1 = x1 - card_inset;
                 for r in 0..vis {
                     let pos = self.scroll + r;
                     if pos < 0 || pos as usize >= hits.len() {
                         break;
                     }
                     let y0 = rows_top + r * row_h;
-                    let is_sel = c == self.sel_col && pos as usize == self.sel_row;
+                    let is_sel = active && pos as usize == self.sel_row;
                     let is_hover = self.hover == Some((c, pos as usize));
                     if is_sel {
-                        let old_pen = SelectObject(hdc, self.pen_null);
-                        let old_br = SelectObject(hdc, self.br_ink);
-                        RoundRect(
+                        self.round_box(
                             hdc,
-                            x0,
+                            rx0,
                             y0 + self.sc(2),
-                            x1,
+                            rx1,
                             y0 + row_h - self.sc(2),
-                            self.sc(16),
-                            self.sc(16),
+                            self.sc(10),
+                            self.br_ink,
+                            self.pen_null,
                         );
-                        SelectObject(hdc, old_pen);
-                        SelectObject(hdc, old_br);
                     } else if is_hover {
-                        self.fill(hdc, x0, y0 + self.sc(2), cw, row_h - self.sc(4), self.br_hover);
+                        self.round_box(
+                            hdc,
+                            rx0,
+                            y0 + self.sc(2),
+                            rx1,
+                            y0 + row_h - self.sc(2),
+                            self.sc(10),
+                            self.br_hover,
+                            self.pen_null,
+                        );
                     }
 
                     let path = idx.path_of(hits[pos as usize] as usize);
-                    self.draw_row(hdc, &path, x0 + inset, y0, cw - 2 * inset, row_h, is_sel);
+                    self.draw_row(
+                        hdc,
+                        &path,
+                        rx0 + inset,
+                        y0,
+                        (rx1 - rx0) - 2 * inset,
+                        row_h,
+                        is_sel,
+                    );
                 }
             }
         }
+    }
 
-        // ---------- 空状态 ----------
-        self.draw_empty(hdc, rows_top, rows_bottom);
+    fn empty_copy(&self) -> (&'static str, &'static str) {
+        if !self.query_active {
+            (
+                "输入文件名，立即搜索",
+                "支持 *.rs、ext:png is:dir、-ext:tmp · 按 F5 重建索引",
+            )
+        } else {
+            let any_ready = self.slots.iter().any(|s| *s == SlotState::Ready);
+            if !any_ready || self.indexing {
+                ("正在建立索引…", "已建缓存的盘会立即出现结果，其余盘就绪后自动刷新")
+            } else {
+                ("没有找到匹配项", "换个关键词，或点下面的示例重新搜索")
+            }
+        }
+    }
 
-        // ---------- 底部状态栏 ----------
-        let sy = h - self.footer_h();
-        self.fill(hdc, 0, sy, w, 1, self.br_hair);
+    /// 首页 / 无结果状态：居中欢迎区 + 可点击示例胶囊 + 各盘状态胶囊
+    unsafe fn draw_home(&self, hdc: HDC) {
+        let w = self.width;
+        let pad = self.pad_x();
+        let hl = self.home_layout();
+        let (title, sub) = self.empty_copy();
+
+        // 放大镜徽标
+        let d = self.sc(70);
+        let cx = w / 2;
+        let cy = hl.icon_y + d / 2;
+        self.round_box(hdc, cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2, d / 2, self.br_accent_soft, self.pen_null);
+        self.draw_magnifier(hdc, cx - self.sc(2), cy - self.sc(2), self.sc(11), self.pen_accent);
+
+        // 标题
+        SelectObject(hdc, self.fonts.title);
+        SetTextColor(hdc, C_INK);
+        let title_h = self.sc(40);
+        let mut rc_t = RECT { left: pad, top: hl.title_y, right: w - pad, bottom: hl.title_y + title_h };
+        draw_text(
+            hdc,
+            title,
+            &mut rc_t,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+
+        // 说明
+        SelectObject(hdc, self.fonts.sub);
+        SetTextColor(hdc, C_MUTED);
+        let sub_h = self.sc(24);
+        let mut rc_s = RECT { left: pad, top: hl.sub_y, right: w - pad, bottom: hl.sub_y + sub_h };
+        draw_text(
+            hdc,
+            sub,
+            &mut rc_s,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+
+        // 示例查询胶囊（可点击）
+        SelectObject(hdc, self.fonts.sub);
+        let chip_h = self.sc(34);
+        let rects = self.chip_rects(hdc);
+        for (i, q) in SAMPLE_QUERIES.iter().enumerate() {
+            let (l, t, r, _b) = rects[i];
+            let hot = self.hover_chip == Some(i);
+            self.round_box(
+                hdc,
+                l,
+                t,
+                r,
+                t + chip_h,
+                chip_h / 2,
+                if hot { self.br_accent_soft } else { self.br_card },
+                if hot { self.pen_accent } else { self.pen_hair },
+            );
+            SetTextColor(hdc, if hot { C_ACCENT } else { C_INK });
+            let mut rc = RECT { left: l, top: t, right: r, bottom: t + chip_h };
+            draw_text(hdc, q, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        }
+
+        // 各盘状态胶囊
+        let n = self.slots.len();
+        if n == 0 {
+            return;
+        }
+        let gap = self.sc(10);
+        let avail = w - 2 * pad;
+        let pw = ((avail - gap * (n as i32 - 1)) / n as i32).clamp(self.sc(100), self.sc(220));
+        let total = n as i32 * pw + gap * (n as i32 - 1);
+        let mut x = ((w - total) / 2).max(pad);
+        let ph = self.sc(42);
+        for c in 0..n {
+            let ready = self.slots[c] == SlotState::Ready;
+            let indexing = self.slots[c] == SlotState::Indexing;
+            self.round_box(hdc, x, hl.pill_y, x + pw, hl.pill_y + ph, self.sc(12), self.br_card, self.pen_hair);
+
+            // 状态点
+            let dot = self.sc(8);
+            let dx = x + self.sc(14);
+            let dy = hl.pill_y + (ph - dot) / 2;
+            let dot_brush = if indexing {
+                self.br_accent
+            } else if ready {
+                self.br_ok
+            } else {
+                self.br_hair
+            };
+            self.round_box(hdc, dx, dy, dx + dot, dy + dot, dot / 2, dot_brush, self.pen_null);
+
+            // 盘符
+            SelectObject(hdc, self.fonts.name);
+            SetTextColor(hdc, C_INK);
+            let drive = &self.drives[c];
+            let dw = text_w(hdc, drive);
+            let tx = dx + dot + self.sc(8);
+            let mut rc_d = RECT { left: tx, top: hl.pill_y, right: tx + dw + self.sc(4), bottom: hl.pill_y + ph };
+            draw_text(hdc, drive, &mut rc_d, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            // 状态文字
+            let status = match self.slots[c] {
+                SlotState::Pending => "等待".to_string(),
+                SlotState::Indexing => "索引中…".to_string(),
+                SlotState::Ready => {
+                    let cnt = self.indexes[c].as_ref().map(|i| i.len().saturating_sub(1)).unwrap_or(0);
+                    format!("已就绪 · {} 项", commas(cnt))
+                }
+            };
+            SelectObject(hdc, self.fonts.count);
+            SetTextColor(hdc, if ready { C_MUTED } else { C_FAINT });
+            let sx = tx + dw + self.sc(8);
+            let rx = x + pw - self.sc(12);
+            if rx > sx + self.sc(8) {
+                let mut rc_st = RECT { left: sx, top: hl.pill_y, right: rx, bottom: hl.pill_y + ph };
+                draw_text(
+                    hdc,
+                    &status,
+                    &mut rc_st,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+                );
+            }
+            x += pw + gap;
+        }
+    }
+
+    /// 底部状态栏：状态圆点 + 状态文字 + 右侧键帽样式快捷键
+    unsafe fn draw_footer(&self, hdc: HDC) {
+        let w = self.width;
+        let pad = self.pad_x();
+        let sy = self.height - self.footer_h();
+        let fh = self.footer_h();
 
         let ready_cnt = self.slots.iter().filter(|s| **s == SlotState::Ready).count();
         let total_indexed: usize = self.indexes.iter().filter_map(|o| o.as_ref()).map(|i| i.len()).sum();
@@ -1312,21 +1712,57 @@ impl App {
         } else {
             format!("索引就绪 · {} 个盘 · {} 项", ready_cnt, commas(total_indexed))
         };
-        let hint = "↑↓ 选择 · ←→ 换列 · Enter 打开 · Esc 清空 · F5 重建索引";
 
-        SelectObject(hdc, self.fonts.hint);
-        let hint_w = text_w(hdc, hint);
-        let show_hint = w - 2 * pad - hint_w > self.sc(260);
-        if show_hint {
-            SetTextColor(hdc, C_FAINT);
-            let mut rc_hint = RECT { left: w - pad - hint_w - self.sc(8), top: sy + 1, right: w - pad, bottom: h };
-            draw_text(hdc, hint, &mut rc_hint, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        }
+        // 状态点
+        let dot = self.sc(8);
+        let dx = pad + self.sc(2);
+        let dy = sy + (fh - dot) / 2;
+        let dot_brush = if self.indexing { self.br_accent } else { self.br_ok };
+        self.round_box(hdc, dx, dy, dx + dot, dy + dot, dot / 2, dot_brush, self.pen_null);
+
+        // 左侧状态文字
         SelectObject(hdc, self.fonts.foot);
+        let status_w = text_w(hdc, &left);
+        let status_x = dx + dot + self.sc(10);
+        let left_limit = status_x + status_w + self.sc(24);
         SetTextColor(hdc, if self.indexing { C_MUTED } else { C_INK });
-        let lr = if show_hint { w - pad - hint_w - self.sc(24) } else { w - pad };
-        let mut rc_left = RECT { left: pad, top: sy + 1, right: lr, bottom: h };
-        draw_text(hdc, &left, &mut rc_left, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        let mut rc_left = RECT { left: status_x, top: sy + 1, right: w - pad, bottom: self.height };
+        draw_text(
+            hdc,
+            &left,
+            &mut rc_left,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+        );
+
+        // 右侧键帽提示（从右往左排，放不下就少放几个）
+        let hints: [(&str, &str); 4] = [("↑↓", "选择"), ("←→", "换列"), ("Enter", "打开"), ("Esc", "清空")];
+        SelectObject(hdc, self.fonts.hint);
+        let item_gap = self.sc(16);
+        let key_h = self.sc(22);
+        let mut cursor = w - pad;
+        for &(key, cap) in hints.iter().rev() {
+            let key_w = text_w(hdc, key) + self.sc(12);
+            let cap_w = text_w(hdc, cap);
+            let item_w = key_w + self.sc(5) + cap_w;
+            let start = cursor - item_w;
+            if start < left_limit {
+                break;
+            }
+            let ky0 = sy + (fh - key_h) / 2;
+            self.round_box(hdc, start, ky0, start + key_w, ky0 + key_h, self.sc(6), self.br_card, self.pen_hair);
+            SetTextColor(hdc, C_MUTED);
+            let mut rc_k = RECT { left: start, top: ky0, right: start + key_w, bottom: ky0 + key_h };
+            draw_text(hdc, key, &mut rc_k, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SetTextColor(hdc, C_FAINT);
+            let mut rc_cap = RECT {
+                left: start + key_w + self.sc(5),
+                top: ky0,
+                right: start + item_w,
+                bottom: ky0 + key_h,
+            };
+            draw_text(hdc, cap, &mut rc_cap, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            cursor = start - item_gap;
+        }
     }
 
     /// 一行结果：所在目录用灰色小字，文件名用墨色加粗；选中时反白
@@ -1336,7 +1772,7 @@ impl App {
             _ => ("", path),
         };
         // 文件名始终从列左边对齐起笔：先写加粗文件名，再在右侧跟一段灰色目录（放不下就省略或隐藏）
-        let strong = if is_sel { C_PAPER } else { C_INK };
+        let strong = if is_sel { C_CARD } else { C_INK };
         let muted = if is_sel { C_ON_INK_MUTED } else { C_MUTED };
         let v_flags = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
         let gap = self.sc(8);
@@ -1373,53 +1809,26 @@ impl App {
         }
     }
 
-    /// 空状态：一句大字 + 一句灰字说明，居中放在结果区
-    unsafe fn draw_empty(&self, hdc: HDC, rows_top: i32, rows_bottom: i32) {
-        let w = self.width;
-        let pad = self.pad_x();
-        let (title, sub): (&str, &str) = if !self.query_active {
-            (
-                "输入文件名，立即搜索",
-                "支持 *.rs、ext:png is:dir、-ext:tmp；按 F5 重建索引",
-            )
-        } else if self.total == 0 {
-            let any_ready = self.slots.iter().any(|s| *s == SlotState::Ready);
-            if !any_ready || self.indexing {
-                ("正在建立索引…", "已建缓存的盘会立即出现结果，其余盘就绪后自动刷新")
-            } else {
-                ("没有找到匹配项", "换个关键词试试，或按 F5 重建索引")
-            }
-        } else {
-            return;
-        };
+    /// 画放大镜图标：圆环 + 右下斜柄
+    unsafe fn draw_magnifier(&self, hdc: HDC, cx: i32, cy: i32, r: i32, pen: HPEN) {
+        let old_pen = SelectObject(hdc, pen);
+        let old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH_STOCK));
+        Ellipse(hdc, cx - r, cy - r, cx + r, cy + r);
+        let off = r * 7 / 10;
+        let end = off + r / 2;
+        MoveToEx(hdc, cx + off, cy + off, std::ptr::null_mut());
+        LineTo(hdc, cx + end, cy + end);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_br);
+    }
 
-        let area_h = rows_bottom - rows_top;
-        let title_h = self.sc(36);
-        let sub_h = self.sc(24);
-        let gap = self.sc(10);
-        let block = title_h + gap + sub_h;
-        let y = rows_top + ((area_h - block) / 2).max(self.sc(24));
-
-        SelectObject(hdc, self.fonts.title);
-        SetTextColor(hdc, C_INK);
-        let mut rc_t = RECT { left: pad, top: y, right: w - pad, bottom: y + title_h };
-        draw_text(
-            hdc,
-            title,
-            &mut rc_t,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
-
-        SelectObject(hdc, self.fonts.sub);
-        SetTextColor(hdc, C_MUTED);
-        let sy = y + title_h + gap;
-        let mut rc_s = RECT { left: pad, top: sy, right: w - pad, bottom: sy + sub_h };
-        draw_text(
-            hdc,
-            sub,
-            &mut rc_s,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
+    /// 圆角矩形：同时填充与描边（pen_null 表示无描边）
+    unsafe fn round_box(&self, hdc: HDC, x0: i32, y0: i32, x1: i32, y1: i32, radius: i32, brush: HBRUSH, pen: HPEN) {
+        let old_pen = SelectObject(hdc, pen);
+        let old_br = SelectObject(hdc, brush);
+        RoundRect(hdc, x0, y0, x1, y1, radius * 2, radius * 2);
+        SelectObject(hdc, old_pen);
+        SelectObject(hdc, old_br);
     }
 
     unsafe fn fill(&self, hdc: HDC, x: i32, y: i32, w: i32, h: i32, brush: HBRUSH) {

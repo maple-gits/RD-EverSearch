@@ -8,7 +8,7 @@
 
 **RD-EverSearch** 是一个**基于 Rust 重写**的轻量级 Everything 替代品（**RD = Rust × 豆包**，**EverSearch = Everything 风格的文件搜索**）。它不是对现有软件的封装或套壳，而是用 Rust 重新实现了 NTFS 索引、查询引擎和纯 Win32 原生图形界面。
 
-程序不遍历目录树，而是直接读取 NTFS 的 MFT（主文件表）建立全盘文件名索引，搜索时只做纯内存扫描，毫秒级返回结果。界面使用纯 Win32/GDI 自绘，零第三方依赖，单个图形版可执行文件约 440 KB。
+程序不遍历目录树，而是直接读取 NTFS 的 MFT（主文件表）建立全盘文件名索引，搜索时只做纯内存扫描，毫秒级返回结果。界面使用纯 Win32/GDI 自绘，零第三方依赖，单个图形版可执行文件约 443 KB。
 
 > **反克劳德声明 · Anti-Claude Statement**
 >
@@ -48,7 +48,7 @@
 - **现代原生界面**：冷灰画布 + 纯白卡片 + 朱红强调色 + 翠绿状态点；纯 Win32/GDI 自绘，支持 150% 高 DPI。
 - **双版本严格隔离**：图形版 `RD-EverSearch.exe` 与命令行版 `RD-EverSearch-CLI.exe` 通过 Cargo feature 分别单独编译，互不包含对方代码与文案。
 - **无需管理员权限**：普通权限即可运行、安装和卸载；不联网、不上传数据，只读取文件名、目录树与属性。
-- **轻量便携**：图形版约 440 KB，安装包约 725 KB，CLI 压缩包约 263 KB。
+- **轻量便携**：图形版约 443 KB，安装包约 728 KB，CLI 压缩包约 263 KB。
 
 ## 下载与安装
 
@@ -56,7 +56,7 @@
 
 | 版本 | 文件 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| 图形界面安装版 | [`dist/RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 742,400 B（约 725 KB） | 双击进入安装向导，之后从桌面 / 开始菜单打开图形版 |
+| 图形界面安装版 | [`dist/RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 745,472 B（约 728 KB） | 双击进入安装向导，之后从桌面 / 开始菜单打开图形版 |
 | 命令行版 | [`dist/RD-EverSearch-CLI-1.0.0-win64.zip`](dist/RD-EverSearch-CLI-1.0.0-win64.zip) | 269,788 B（约 263 KB） | 解压即用，内含 `RD-EverSearch-CLI.exe` 和 `使用说明.txt` |
 | 校验文件 | [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt) | — | 上面两个发行物的 SHA-256 校验清单 |
 
@@ -118,6 +118,8 @@ Get-FileHash .\RD-EverSearch-CLI-1.0.0-win64.zip -Algorithm SHA256
 - **实时搜索**：每输入或删除一个字就立即重新搜索，底部状态栏显示总命中数和耗时。
 - **按盘结果卡片**：每列一个盘，卡片头部显示盘符徽标、卷标和 `命中数 项` 胶囊，当前列使用朱红色徽标与描边。
 - **结果行**：文件名使用墨色粗体，所在目录跟在后面用灰色显示；文件名过长时截断文件名，目录过长时缩成 `…\最后几级\`。
+- **右键菜单**：在结果行上右键可「打开文件」「在资源管理器中定位」「复制完整路径」；复制成功后底部路径标签显示「已复制完整路径」。
+- **完整路径**：选中任意结果后，底部状态栏第二行显示该文件的完整路径；未选中时提示右键菜单用法。
 - **首页**：放大镜徽标 + “输入文件名，立即搜索” + 三枚可点击示例胶囊（`*.pdf`、`ext:png is:dir`、`-ext:tmp`）+ 各盘状态胶囊（绿点 = 已就绪，朱红点 = 索引中）。
 - **后台建索引**：索引在线程中建立，界面不卡顿；每就绪一个盘就立刻可以搜索该盘。
 
@@ -126,6 +128,7 @@ Get-FileHash .\RD-EverSearch-CLI-1.0.0-win64.zip -Algorithm SHA256
 | `↑` / `↓` | 在当前盘的结果中上下选择 |
 | `←` / `→` | 在盘列之间切换 |
 | `Enter` 或双击 | 用系统默认程序打开选中的文件 / 文件夹 |
+| 右键结果行 | 打开文件 / 在资源管理器中定位 / 复制完整路径 |
 | `Esc` | 清空搜索框 |
 | `F5` | 重建全部索引 |
 
@@ -180,6 +183,7 @@ RD-EverSearch-CLI.exe --help
 | 首页 | 浅朱红圆形放大镜徽标、标题、说明、三枚可点击示例胶囊、各盘状态胶囊（绿点/朱红点/灰点） |
 | 缩放 | `SetProcessDPIAware` + 按系统 DPI 缩放所有尺寸、字体和圆角（已按 150% DPI 实测） |
 | 滚动条 | 首页自动隐藏，结果页才出现，避免空白页右侧留一条灰轨 |
+| 底部状态栏 | 两行：顶部状态圆点 + 命中统计 + 键帽提示（含「右键 菜单」）；底部完整路径行显示选中结果的完整路径，复制成功后标签变绿提示 |
 
 ## 工作原理与性能
 
@@ -242,9 +246,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 
 | 组件 | 构建命令 | 大小 |
 | --- | --- | --- |
-| 图形版 `RD-EverSearch.exe` | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 450,048 B（约 440 KB） |
+| 图形版 `RD-EverSearch.exe` | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 453,120 B（约 443 KB） |
 | 命令行版 `RD-EverSearch-CLI.exe` | `cargo build --release --no-default-features --features cli --bin rd-eversearch-cli` | 526,848 B（约 515 KB） |
-| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | 在 `installer/` 中 `cargo build --release` | 742,400 B（约 725 KB） |
+| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | 在 `installer/` 中 `cargo build --release` | 745,472 B（约 728 KB） |
 
 实现方式：
 
@@ -298,7 +302,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 | 二进制隔离核查 | 图形版不含 `RD-EverSearch-CLI` / `交互命令行` / `--fresh` / CLI 帮助；CLI 版不含 `RDEverSearchMainWindowClass` / 图形窗口快捷键 / GDI 窗口代码；安装程序不含 CLI 内容 |
 | 命令行版 | `RD-EverSearch-CLI.exe -V` 输出 `RD-EverSearch 1.0.0`；zip 解压后查询 `screenshot` 命中 589 项、约 30 ms |
 | 安装与卸载 | 含空格路径 `…\my apps\RD-EverSearch tool` 全链路通过；写入程序、`uninstall.exe`、两个 `.lnk` 和 HKCU 卸载登记；卸载后安装目录、快捷方式、注册表项全部清除 |
-| 图形界面 | 150% DPI（窗口 1800×1140 物理像素）下首页与 `*.pdf` 五盘卡片结果页实测通过；点击示例胶囊可切换到结果页（106 项、约 44 ms、5 个盘） |
+| 图形界面 | 150% DPI（窗口 1800×1140 物理像素）下首页与 `*.pdf` 五盘卡片结果页、底部完整路径行实测通过；右键结果行弹出原生菜单（窗口类 `#32768`）并正常关闭；点击示例胶囊可切换到结果页（106 项、约 50 ms、5 个盘） |
 | 单元测试 | `cargo test --release` 通过 |
 | 一键构建 | `scripts/build-dist.ps1` 重建 GUI-only、CLI-only、安装程序、zip 和校验文件通过 |
 

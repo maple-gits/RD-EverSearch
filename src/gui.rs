@@ -162,6 +162,31 @@ extern "system" {
     fn ReleaseDC(hWnd: HWND, hDC: HDC) -> i32;
     fn TrackMouseEvent(lpEventTrack: *mut TRACKMOUSEEVENT) -> i32;
     fn SystemParametersInfoW(uiAction: u32, uiParam: u32, pvParam: *mut c_void, fWinIni: u32) -> i32;
+    fn CreatePopupMenu() -> HMENU;
+    fn AppendMenuW(hMenu: HMENU, uFlags: u32, uIDNewItem: usize, lpNewItem: *const u16) -> i32;
+    fn TrackPopupMenu(
+        hMenu: HMENU,
+        uFlags: u32,
+        x: i32,
+        y: i32,
+        nReserved: i32,
+        hWnd: HWND,
+        prcRect: *const RECT,
+    ) -> i32;
+    fn DestroyMenu(hMenu: HMENU) -> i32;
+    fn ClientToScreen(hWnd: HWND, lpPoint: *mut POINT) -> i32;
+    fn OpenClipboard(hWnd: HWND) -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(uFormat: u32, hMem: isize) -> isize;
+    fn CloseClipboard() -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GlobalAlloc(uFlags: u32, dwBytes: usize) -> isize;
+    fn GlobalLock(hMem: isize) -> *mut c_void;
+    fn GlobalUnlock(hMem: isize) -> i32;
+    fn GlobalFree(hMem: isize) -> isize;
 }
 
 #[link(name = "gdi32")]
@@ -225,6 +250,7 @@ extern "system" {
 }
 
 // ---------- 常量 ----------
+const WM_NULL: u32 = 0x0000;
 const WM_DESTROY: u32 = 0x0002;
 const WM_SIZE: u32 = 0x0005;
 const WM_SETFOCUS: u32 = 0x0007;
@@ -238,6 +264,7 @@ const WM_CTLCOLOREDIT: u32 = 0x0133;
 const WM_MOUSEMOVE: u32 = 0x0200;
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_RBUTTONUP: u32 = 0x0205;
 const WM_MOUSEWHEEL: u32 = 0x020A;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -253,6 +280,15 @@ const WM_APP_FOCUS: u32 = WM_APP + 7;
 const EN_CHANGE: u32 = 0x0300;
 const EM_SETCUEBANNER: u32 = 0x1501;
 const ID_EDIT: i32 = 101;
+
+const ID_MENU_OPEN: usize = 201;
+const ID_MENU_LOCATE: usize = 202;
+const ID_MENU_COPY_PATH: usize = 203;
+const MF_STRING: u32 = 0x0000;
+const TPM_RIGHTBUTTON: u32 = 0x0002;
+const TPM_RETURNCMD: u32 = 0x0100;
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
 
 const GWLP_USERDATA: i32 = -21;
 const GWLP_WNDPROC: i32 = -4;
@@ -327,7 +363,8 @@ const SEARCH_CARD_H: i32 = 56;
 const CARD_TOP: i32 = 92;
 const CARD_HEADER_H: i32 = 58;
 const ROW_H: i32 = 34;
-const FOOTER_H: i32 = 48;
+const FOOTER_H: i32 = 76; // 顶部状态行 48 + 底部完整路径行 28
+const FOOTER_TOP_H: i32 = 48;
 const COL_GAP: i32 = 16;
 const MIN_COL_W: i32 = 160;
 const ROW_INSET: i32 = 10;
@@ -397,6 +434,7 @@ struct App {
     hover: Option<(usize, usize)>,
     hover_chip: Option<usize>,
     tracking: bool,
+    path_copied: bool,
     search_focused: bool,
     sb_shown: bool,
     width: i32,
@@ -578,6 +616,7 @@ pub fn run(drives: Option<Vec<String>>) {
             hover: None,
             hover_chip: None,
             tracking: false,
+            path_copied: false,
             search_focused: true,
             sb_shown: true,
             width: 0,
@@ -740,6 +779,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 app.refresh_results();
                 app.update_scrollbar();
                 InvalidateRect(hwnd, std::ptr::null(), 0);
+            } else if code == 0 {
+                match id as usize {
+                    ID_MENU_OPEN => app.open_selected(),
+                    ID_MENU_LOCATE => app.locate_selected(),
+                    ID_MENU_COPY_PATH => app.copy_selected_path(),
+                    _ => {}
+                }
             }
             0
         }
@@ -795,6 +841,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_LBUTTONDBLCLK => {
             app.on_click(lparam, true);
+            0
+        }
+        WM_RBUTTONUP => {
+            app.on_right_click(lparam);
             0
         }
         WM_APP_FOCUS => {
@@ -1056,6 +1106,7 @@ impl App {
         self.sel_row = 0;
         self.hover = None;
         self.hover_chip = None;
+        self.path_copied = false;
         if self.sel_col >= n {
             self.sel_col = 0;
         }
@@ -1224,6 +1275,7 @@ impl App {
             if let Some((col, row)) = self.hit_row(x, y) {
                 self.sel_col = col;
                 self.sel_row = row;
+                self.path_copied = false;
                 unsafe {
                     InvalidateRect(self.hwnd, std::ptr::null(), 0);
                 }
@@ -1251,11 +1303,70 @@ impl App {
         }
     }
 
+    fn on_right_click(&mut self, lparam: LPARAM) {
+        if !self.show_columns() {
+            return;
+        }
+        let x = (lparam & 0xFFFF) as i16 as i32;
+        let y = ((lparam >> 16) & 0xFFFF) as i16 as i32;
+        let Some((col, row)) = self.hit_row(x, y) else {
+            return;
+        };
+        if self.sel_col != col || self.sel_row != row {
+            self.sel_col = col;
+            self.sel_row = row;
+            self.path_copied = false;
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 0);
+            }
+        }
+        unsafe {
+            self.show_context_menu(x, y);
+        }
+    }
+
+    unsafe fn show_context_menu(&mut self, x: i32, y: i32) {
+        let menu = CreatePopupMenu();
+        if menu == 0 {
+            return;
+        }
+        let m_open = wide("打开文件");
+        let m_locate = wide("在资源管理器中定位");
+        let m_copy = wide("复制完整路径");
+        AppendMenuW(menu, MF_STRING, ID_MENU_OPEN, m_open.as_ptr());
+        AppendMenuW(menu, MF_STRING, ID_MENU_LOCATE, m_locate.as_ptr());
+        AppendMenuW(menu, MF_STRING, ID_MENU_COPY_PATH, m_copy.as_ptr());
+
+        let mut pt = POINT { x, y };
+        ClientToScreen(self.hwnd, &mut pt);
+        SetForegroundWindow(self.hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            0,
+            self.hwnd,
+            std::ptr::null(),
+        );
+        PostMessageW(self.hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+
+        match cmd as usize {
+            ID_MENU_OPEN => self.open_selected(),
+            ID_MENU_LOCATE => self.locate_selected(),
+            ID_MENU_COPY_PATH => self.copy_selected_path(),
+            _ => {}
+        }
+        SetFocus(self.h_edit);
+    }
+
     fn nav(&mut self, code: i32) {
         let n = self.slots.len();
         if n == 0 || !self.show_columns() {
             return;
         }
+        self.path_copied = false;
         match code {
             1 => {
                 // 下
@@ -1317,6 +1428,36 @@ impl App {
                 let file = wide(&path);
                 ShellExecuteW(0, op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL);
             }
+        }
+    }
+
+    /// 在资源管理器中定位选中项（选中文件/文件夹，而不是直接打开它）
+    fn locate_selected(&self) {
+        if let Some(path) = self.selected_path() {
+            unsafe {
+                let op = wide("open");
+                let explorer = wide("explorer.exe");
+                let params = wide(&format!("/select,\"{}\"", path));
+                ShellExecuteW(
+                    0,
+                    op.as_ptr(),
+                    explorer.as_ptr(),
+                    params.as_ptr(),
+                    std::ptr::null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+        }
+    }
+
+    /// 把选中项的完整路径写入 Windows 剪贴板
+    fn copy_selected_path(&mut self) {
+        let Some(path) = self.selected_path() else {
+            return;
+        };
+        self.path_copied = copy_to_clipboard(self.hwnd, &path);
+        unsafe {
+            InvalidateRect(self.hwnd, std::ptr::null(), 0);
         }
     }
 
@@ -1692,12 +1833,13 @@ impl App {
         }
     }
 
-    /// 底部状态栏：状态圆点 + 状态文字 + 右侧键帽样式快捷键
+    /// 底部状态栏：状态圆点 + 状态文字 + 快捷键 + 选中项完整路径
     unsafe fn draw_footer(&self, hdc: HDC) {
         let w = self.width;
         let pad = self.pad_x();
-        let sy = self.height - self.footer_h();
         let fh = self.footer_h();
+        let row_h = self.sc(FOOTER_TOP_H);
+        let sy = self.height - fh;
 
         let ready_cnt = self.slots.iter().filter(|s| **s == SlotState::Ready).count();
         let total_indexed: usize = self.indexes.iter().filter_map(|o| o.as_ref()).map(|i| i.len()).sum();
@@ -1716,7 +1858,7 @@ impl App {
         // 状态点
         let dot = self.sc(8);
         let dx = pad + self.sc(2);
-        let dy = sy + (fh - dot) / 2;
+        let dy = sy + (row_h - dot) / 2;
         let dot_brush = if self.indexing { self.br_accent } else { self.br_ok };
         self.round_box(hdc, dx, dy, dx + dot, dy + dot, dot / 2, dot_brush, self.pen_null);
 
@@ -1726,7 +1868,12 @@ impl App {
         let status_x = dx + dot + self.sc(10);
         let left_limit = status_x + status_w + self.sc(24);
         SetTextColor(hdc, if self.indexing { C_MUTED } else { C_INK });
-        let mut rc_left = RECT { left: status_x, top: sy + 1, right: w - pad, bottom: self.height };
+        let mut rc_left = RECT {
+            left: status_x,
+            top: sy,
+            right: w - pad,
+            bottom: sy + row_h,
+        };
         draw_text(
             hdc,
             &left,
@@ -1735,7 +1882,13 @@ impl App {
         );
 
         // 右侧键帽提示（从右往左排，放不下就少放几个）
-        let hints: [(&str, &str); 4] = [("↑↓", "选择"), ("←→", "换列"), ("Enter", "打开"), ("Esc", "清空")];
+        let hints: [(&str, &str); 5] = [
+            ("↑↓", "选择"),
+            ("←→", "换列"),
+            ("Enter", "打开"),
+            ("右键", "菜单"),
+            ("Esc", "清空"),
+        ];
         SelectObject(hdc, self.fonts.hint);
         let item_gap = self.sc(16);
         let key_h = self.sc(22);
@@ -1748,7 +1901,7 @@ impl App {
             if start < left_limit {
                 break;
             }
-            let ky0 = sy + (fh - key_h) / 2;
+            let ky0 = sy + (row_h - key_h) / 2;
             self.round_box(hdc, start, ky0, start + key_w, ky0 + key_h, self.sc(6), self.br_card, self.pen_hair);
             SetTextColor(hdc, C_MUTED);
             let mut rc_k = RECT { left: start, top: ky0, right: start + key_w, bottom: ky0 + key_h };
@@ -1762,6 +1915,50 @@ impl App {
             };
             draw_text(hdc, cap, &mut rc_cap, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             cursor = start - item_gap;
+        }
+
+        // 底部完整路径行：选中结果后显示「完整路径」，复制成功后标签短暂变绿提示
+        let path_top = sy + row_h;
+        self.fill(hdc, pad, path_top, (w - pad * 2).max(0), self.sc(1).max(1), self.br_hair);
+        let selected = self.selected_path();
+        let copied = self.path_copied && selected.is_some();
+        let label = if copied { "已复制完整路径" } else { "完整路径" };
+        let px = pad + self.sc(2);
+        SelectObject(hdc, self.fonts.hint);
+        SetTextColor(hdc, if copied { C_OK } else { C_FAINT });
+        let lw = text_w(hdc, label);
+        let mut rc_label = RECT {
+            left: px,
+            top: path_top,
+            right: px + lw + self.sc(4),
+            bottom: sy + fh,
+        };
+        draw_text(hdc, label, &mut rc_label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+        let text_left = px + lw + self.sc(10);
+        SelectObject(hdc, self.fonts.foot);
+        let mut rc_path = RECT {
+            left: text_left,
+            top: path_top,
+            right: w - pad,
+            bottom: sy + fh,
+        };
+        if let Some(path) = selected.as_deref() {
+            SetTextColor(hdc, C_INK);
+            draw_text(
+                hdc,
+                path,
+                &mut rc_path,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+        } else {
+            SetTextColor(hdc, C_FAINT);
+            draw_text(
+                hdc,
+                "选中结果后显示完整路径 · 右键可打开文件、定位或复制路径",
+                &mut rc_path,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
         }
     }
 
@@ -1839,6 +2036,36 @@ impl App {
             bottom: y + h,
         };
         FillRect(hdc, &rc, brush);
+    }
+}
+
+/// 把文本写入 Windows 剪贴板（CF_UNICODETEXT）
+fn copy_to_clipboard(hwnd: HWND, text: &str) -> bool {
+    let w = wide(text);
+    let bytes = w.len() * std::mem::size_of::<u16>();
+    unsafe {
+        if OpenClipboard(hwnd) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let h = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        let mut ok = false;
+        if h != 0 {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                GlobalUnlock(h);
+                if SetClipboardData(CF_UNICODETEXT, h) != 0 {
+                    // 成功后 h 归系统所有，不能 GlobalFree
+                    ok = true;
+                }
+            }
+            if !ok {
+                GlobalFree(h);
+            }
+        }
+        CloseClipboard();
+        ok
     }
 }
 

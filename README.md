@@ -95,7 +95,7 @@ RD-EverSearch-CLI.exe --help / -V
 
 交互模式快捷键：
 
-- 输入关键词回车搜索；输入结果编号在资源管理器中定位。
+- 输入关键词回车搜索；输入结果编号回车：打开文件所在文件夹并在资源管理器中选中该文件/目录（含空格、中文路径）；`:o N` 效果相同。
 - `:limit N` 修改显示上限；`:r` 重建索引；`:i` 查看各盘索引信息；`:h` 帮助；`:q` 退出。
 
 ### 校验下载文件
@@ -300,7 +300,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 | 验证项 | 结果 |
 | --- | --- |
 | 二进制隔离核查 | 图形版不含 `RD-EverSearch-CLI` / `交互命令行` / `--fresh` / CLI 帮助；CLI 版不含 `RDEverSearchMainWindowClass` / 图形窗口快捷键 / GDI 窗口代码；安装程序不含 CLI 内容 |
-| 命令行版 | `RD-EverSearch-CLI.exe -V` 输出 `RD-EverSearch 1.0.0`；zip 解压后查询 `screenshot` 命中 589 项、约 30 ms |
+| 命令行版 | `RD-EverSearch-CLI.exe -V` 输出 `RD-EverSearch 1.0.0`；zip 解压后查询 `screenshot` 命中 589 项、约 30 ms；交互模式输入编号定位已实测（含空格与中文路径，资源管理器正确打开所在目录并选中目标文件） |
 | 安装与卸载 | 含空格路径 `…\my apps\RD-EverSearch tool` 全链路通过；写入程序、`uninstall.exe`、两个 `.lnk` 和 HKCU 卸载登记；卸载后安装目录、快捷方式、注册表项全部清除 |
 | 图形界面 | 150% DPI（窗口 1800×1140 物理像素）下首页与 `*.pdf` 五盘卡片结果页、底部完整路径行实测通过；右键结果行弹出原生菜单（窗口类 `#32768`）并正常关闭；点击示例胶囊可切换到结果页（106 项、约 50 ms、5 个盘） |
 | 单元测试 | `cargo test --release` 通过 |

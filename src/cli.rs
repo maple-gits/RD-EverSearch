@@ -5,6 +5,8 @@ use crate::index::{Index, Source};
 use crate::query::{Hit, Query};
 use crate::{cache, query, sys};
 use std::io::{self, BufRead, Write};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -395,8 +397,10 @@ fn open_hit(indexes: &[Index], hits: &[Hit], n: usize) {
     }
     let h = hits[n - 1];
     let path = indexes[h.d as usize].path_of(h.i as usize);
+    // explorer 的 /select 使用自己的引号规则：参数必须原样传入，
+    // 不能用 Command::arg 再转义一次，否则 explorer 会忽略 /select 并打开默认的桌面/文档目录。
     let arg = format!("/select,\"{}\"", path);
-    match std::process::Command::new("explorer").arg(&arg).spawn() {
+    match std::process::Command::new("explorer.exe").raw_arg(arg).spawn() {
         Ok(_) => println!("{} {}", paint("32", "已在资源管理器中定位:"), path),
         Err(e) => println!("{} {}", paint("31", "打开失败:"), e),
     }

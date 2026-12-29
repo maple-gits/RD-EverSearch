@@ -2,6 +2,13 @@
 
 本项目（**RD-EverSearch**，RD = Rust × 豆包，EverSearch = Everything 风格的文件搜索）遵循语义化版本号（`主版本.次版本.修订号`）。
 
+## 修复（2026-12-29）
+
+- 修复 CLI 交互模式输入结果编号后跳到默认桌面/文档而不是文件所在地的问题：改用 `std::os::windows::process::CommandExt::raw_arg` 把 `explorer.exe /select,"路径"` 原样传给资源管理器，不再让 `Command::arg` 二次转义引号导致 `/select` 失效
+- 命令行编号定位、`:o N` 均走同一修复路径；含空格、中文路径已实测：资源管理器打开目标文件所在目录并选中该文件
+- 图形版「在资源管理器中定位」已复查：`ShellExecuteW` 直接传递原始参数 `/select,"路径"`，实测同样能打开所在目录并选中目标文件，无需修改
+- 重建 CLI zip：`RD-EverSearch-CLI-1.0.0-win64.zip` 269,791 B（`fedcad1cb82e85c14f947e018aee9ddc773bee2d6aac1bc231b0c8b0269623bb`），`dist/SHA256SUMS.txt` 同步更新；`rust-everything` 的 `ers-cli.exe` 同步修复
+
 ## 界面更新（2026-12-28，版本号仍为 1.0.0）
 
 - 主界面升级为**现代卡片式 UI**：冷灰画布 `#F2F3F5` + 纯白圆角卡片，墨色 `#111827`，中性灰次级文字，强调色朱红 `#DE492B`，就绪状态点翠绿 `#16A36A`

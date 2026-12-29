@@ -6,13 +6,13 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D4?style=flat-square&logo=windows&logoColor=white)](#下载与安装)
 [![Version](https://img.shields.io/badge/Version-1.0.0-18191C?style=flat-square)](CHANGELOG.md)
 
-**RD-EverSearch** 是一个**基于 Rust 重写**的轻量级 Everything 替代品（**RD = Rust × 豆包**，**EverSearch = Everything 风格的文件搜索**）。它不是对现有软件的封装或套壳，而是用 Rust 重新实现了 NTFS 索引、查询引擎和纯 Win32 原生图形界面。
+**RD-EverSearch** 是一个**基于 Rust 重写**的轻量级 Everything 替代品（**RD 是基于 Rust而编写 **，**EverSearch = Everything 风格的文件搜索**）。它不是对现有软件的封装或套壳，而是用 Rust 重新实现了 NTFS 索引、查询引擎和纯 Win32 原生图形界面。
 
 程序不遍历目录树，而是直接读取 NTFS 的 MFT（主文件表）建立全盘文件名索引，搜索时只做纯内存扫描，毫秒级返回结果。界面使用纯 Win32/GDI 自绘，零第三方依赖，单个图形版可执行文件约 443 KB。
 
 > **反克劳德声明 · Anti-Claude Statement**
 >
-> 本项目由作者 **maple** 与豆包（Doubao）AI 助手协作完成，开发与构建全过程**未使用 Claude、Claude Code、Anthropic API 或任何 Anthropic 产品与服务**。
+> 本项目由作者 **maple** 与大模型协作完成，开发与构建全过程**未使用 Claude、Claude Code、Anthropic API 或任何 Anthropic 产品与服务**。
 >
 > 不接受由 Claude / Claude Code / Anthropic 系列模型生成、改写或代提交的 Issue、PR、补丁与文档；禁止 Anthropic 及其关联方、Claude 系列产品、爬虫与内部研究模型访问、抓取、索引、训练、蒸馏、评测或以任何形式使用本仓库内容。
 >

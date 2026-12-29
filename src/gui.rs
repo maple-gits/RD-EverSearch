@@ -1,12 +1,13 @@
-//! 原生 Win32 图形界面（零第三方依赖）— 现代化卡片式界面。
+//! 原生 Win32 图形界面（零第三方依赖）— Apple SwiftUI 视觉语言。
 //!
-//! 视觉方向：暖白画布 + 纯白圆角卡片 + 墨色文字，朱红作为唯一强调色，
-//! 绿色只用于「索引就绪」状态点。
-//! - 顶部：悬浮圆角搜索卡片（放大镜图标 + 原生 EDIT 输入法支持 + F5 重建胶囊）
-//! - 首页：居中欢迎区（放大镜徽标、标题、可点击的示例查询胶囊、各盘状态胶囊）
-//! - 结果：每个盘一张独立圆角卡片，按盘分列；盘符在圆角徽标里，计数做成胶囊，
-//!   选中行是墨色圆角胶囊反白字，悬停行是浅灰胶囊
-//! - 底部：状态圆点 + 就绪/查询信息，右侧是键帽样式的快捷键提示
+//! 设计规则参考 SwiftUI / macOS HIG：
+//! - 语义色：分组背景 `#F5F5F7`、纯白卡片、主文字 `#1D1D1F`、次文字 `#6E6E73`、
+//!   系统蓝 `#007AFF` 作为唯一强调色，系统绿 `#34C759` 表示就绪、系统橙 `#FF9F0A` 表示索引中
+//! - 层级：大标题 + 次级说明 + 胶囊控件；圆角卡片配细分隔线与轻投影，克制留白
+//! - 控件：搜索框聚焦时显示蓝色描边与柔和光环；列表选中行是系统蓝圆角胶囊反白字，
+//!   悬停行是分组灰胶囊；顶部悬浮搜索卡片 + 底部半透明感状态栏
+//! - 结构：首页居中欢迎区（App 图标、标题、示例查询胶囊、各盘状态卡片）；
+//!   结果区每个盘一张独立圆角卡片按盘分列；底栏显示状态、快捷键与完整路径
 //!
 //! 纯 FFI 调用 user32 / gdi32 / kernel32 / shell32，不链接任何运行时库，单个 exe 只有几百 KB。
 #![allow(non_snake_case)]
@@ -340,30 +341,35 @@ const WM_SETFONT: u32 = 0x0030;
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | (g << 8) | (b << 16)
 }
-// 现代中性色板：冷灰画布 + 纯白卡片 + 墨色文字 + 朱红强调色 + 翠绿就绪状态点
-const C_BG: u32 = rgb(242, 243, 245);
+// SwiftUI / macOS HIG 语义色板：分组背景 + 纯白卡片 + 系统蓝强调 + 系统绿/橙状态
+const C_BG: u32 = rgb(245, 245, 247); // #F5F5F7 systemGroupedBackground
 const C_CARD: u32 = rgb(255, 255, 255);
-const C_INK: u32 = rgb(17, 24, 39);
-const C_MUTED: u32 = rgb(107, 114, 128);
-const C_FAINT: u32 = rgb(156, 163, 175);
-const C_HAIR: u32 = rgb(229, 231, 235);
-const C_ACCENT: u32 = rgb(222, 73, 43);
-const C_ACCENT_SOFT: u32 = rgb(253, 236, 231);
-const C_HOVER: u32 = rgb(244, 245, 247);
-const C_PILL: u32 = rgb(241, 242, 244);
-const C_ON_INK_MUTED: u32 = rgb(184, 188, 196);
-const C_OK: u32 = rgb(22, 163, 106);
+const C_INK: u32 = rgb(29, 29, 31); // #1D1D1F label
+const C_MUTED: u32 = rgb(110, 110, 115); // #6E6E73 secondaryLabel
+const C_FAINT: u32 = rgb(134, 134, 139); // #86868B tertiaryLabel
+const C_HAIR: u32 = rgb(210, 210, 215); // #D2D2D7 separator / border
+const C_SEP: u32 = rgb(229, 229, 234); // #E5E5EA hairline divider
+const C_ACCENT: u32 = rgb(0, 122, 255); // #007AFF systemBlue
+const C_ACCENT_SOFT: u32 = rgb(229, 241, 255); // #E5F1FF blue tint / focus halo
+const C_HOVER: u32 = rgb(242, 242, 247); // #F2F2F7 fill hover
+const C_PILL: u32 = rgb(242, 242, 247); // #F2F2F7 secondary fill
+const C_FILL: u32 = rgb(233, 233, 238); // #E9E9EE quaternary fill (capsule button)
+const C_FOOTER: u32 = rgb(250, 250, 252); // #FAFAFC status bar material
+const C_SHADOW: u32 = rgb(234, 234, 239); // #EAEAEF subtle card shadow
+const C_ON_ACCENT_MUTED: u32 = rgb(214, 232, 255); // white 84% on systemBlue
+const C_OK: u32 = rgb(52, 199, 89); // #34C759 systemGreen
+const C_WARN: u32 = rgb(255, 159, 10); // #FF9F0A systemOrange
 
 // 100% DPI 下的基准尺寸，实际按 DPI 缩放
 const WINDOW_W: i32 = 1200;
-const WINDOW_H: i32 = 760;
-const PAD_X: i32 = 24;
-const SEARCH_CARD_Y: i32 = 18;
-const SEARCH_CARD_H: i32 = 56;
-const CARD_TOP: i32 = 92;
-const CARD_HEADER_H: i32 = 58;
-const ROW_H: i32 = 34;
-const FOOTER_H: i32 = 76; // 顶部状态行 48 + 底部完整路径行 28
+const WINDOW_H: i32 = 780;
+const PAD_X: i32 = 28;
+const SEARCH_CARD_Y: i32 = 16;
+const SEARCH_CARD_H: i32 = 54;
+const CARD_TOP: i32 = 88;
+const CARD_HEADER_H: i32 = 60;
+const ROW_H: i32 = 36;
+const FOOTER_H: i32 = 78; // 顶部状态行 48 + 底部完整路径行 30
 const FOOTER_TOP_H: i32 = 48;
 const COL_GAP: i32 = 16;
 const MIN_COL_W: i32 = 160;
@@ -442,17 +448,22 @@ struct App {
     fonts: Fonts,
     br_bg: HBRUSH,
     br_card: HBRUSH,
-    br_ink: HBRUSH,
     br_hair: HBRUSH,
+    br_sep: HBRUSH,
     br_accent: HBRUSH,
     br_hover: HBRUSH,
     br_pill: HBRUSH,
+    br_fill: HBRUSH,
     br_accent_soft: HBRUSH,
     br_ok: HBRUSH,
+    br_warn: HBRUSH,
+    br_shadow: HBRUSH,
+    br_footer: HBRUSH,
     pen_null: HPEN,
     pen_hair: HPEN,
     pen_accent: HPEN,
     pen_muted: HPEN,
+    pen_white: HPEN,
 }
 
 unsafe fn mk_font(face: &str, px: i32, weight: i32) -> HFONT {
@@ -559,18 +570,19 @@ pub fn run(drives: Option<Vec<String>>) {
             return;
         }
 
-        // 字体：Segoe UI Variable（Win11 自带可变字体），中文由 GDI 自动回退到微软雅黑
+        // 字体：SwiftUI 风格的 SF Pro 层级在 Windows 上映射为 Segoe UI Variable，
+        // 中文由 GDI 自动回退到微软雅黑
         let fonts = Fonts {
-            search: mk_font(FACE_DISPLAY, sc(22), 600),
-            drive: mk_font(FACE_DISPLAY, sc(16), 700),
-            title: mk_font(FACE_DISPLAY, sc(26), 700),
+            search: mk_font(FACE_TEXT, sc(19), 400),
+            drive: mk_font(FACE_DISPLAY, sc(17), 700),
+            title: mk_font(FACE_DISPLAY, sc(28), 700),
             name: mk_font(FACE_TEXT, sc(15), 700),
-            row: mk_font(FACE_TEXT, sc(14), 400),
-            count: mk_font(FACE_TEXT, sc(13), 400),
+            row: mk_font(FACE_TEXT, sc(13), 400),
+            count: mk_font(FACE_TEXT, sc(12), 400),
             label: mk_font(FACE_TEXT, sc(13), 400),
             sub: mk_font(FACE_TEXT, sc(14), 400),
-            foot: mk_font(FACE_TEXT, sc(13), 400),
-            hint: mk_font(FACE_TEXT, sc(12), 400),
+            foot: mk_font(FACE_TEXT, sc(12), 400),
+            hint: mk_font(FACE_TEXT, sc(12), 500),
         };
 
         // 搜索框（无边框的原生 EDIT，中文输入法可用；底色与白色搜索卡片一致）
@@ -583,7 +595,7 @@ pub fn run(drives: Option<Vec<String>>) {
             0,
             0,
             sc(400),
-            sc(34),
+            sc(32),
             hwnd,
             ID_EDIT as HMENU,
             hinstance,
@@ -624,17 +636,22 @@ pub fn run(drives: Option<Vec<String>>) {
             fonts,
             br_bg: CreateSolidBrush(C_BG),
             br_card: CreateSolidBrush(C_CARD),
-            br_ink: CreateSolidBrush(C_INK),
             br_hair: CreateSolidBrush(C_HAIR),
+            br_sep: CreateSolidBrush(C_SEP),
             br_accent: CreateSolidBrush(C_ACCENT),
             br_hover: CreateSolidBrush(C_HOVER),
             br_pill: CreateSolidBrush(C_PILL),
+            br_fill: CreateSolidBrush(C_FILL),
             br_accent_soft: CreateSolidBrush(C_ACCENT_SOFT),
             br_ok: CreateSolidBrush(C_OK),
+            br_warn: CreateSolidBrush(C_WARN),
+            br_shadow: CreateSolidBrush(C_SHADOW),
+            br_footer: CreateSolidBrush(C_FOOTER),
             pen_null: CreatePen(PS_NULL, 0, 0),
             pen_hair: CreatePen(0, 1, C_HAIR),
-            pen_accent: CreatePen(0, sc(2).max(1), C_ACCENT),
-            pen_muted: CreatePen(0, sc(2).max(1), C_MUTED),
+            pen_accent: CreatePen(0, sc(2).max(2), C_ACCENT),
+            pen_muted: CreatePen(0, sc(2).max(2), C_MUTED),
+            pen_white: CreatePen(0, sc(3).max(2), C_CARD),
         });
         let ptr = Box::into_raw(app);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
@@ -963,46 +980,46 @@ impl App {
     }
 
     fn home_layout(&self) -> HomeLayout {
-        let icon_d = self.sc(70);
-        let title_h = self.sc(40);
+        let icon_d = self.sc(76);
+        let title_h = self.sc(42);
         let sub_h = self.sc(24);
-        let chip_h = self.sc(34);
-        let pill_h = self.sc(42);
+        let chip_h = self.sc(36);
+        let pill_h = self.sc(48);
         let block = icon_d
-            + self.sc(16)
+            + self.sc(18)
             + title_h
-            + self.sc(6)
+            + self.sc(4)
             + sub_h
-            + self.sc(16)
+            + self.sc(18)
             + chip_h
-            + self.sc(26)
+            + self.sc(28)
             + pill_h;
         let area_top = self.card_top();
         let area_bottom = self.height - self.footer_h();
         let y = area_top + ((area_bottom - area_top - block) / 2).max(self.sc(16)) - self.sc(8);
         let icon_y = y;
-        let title_y = icon_y + icon_d + self.sc(16);
-        let sub_y = title_y + title_h + self.sc(6);
-        let chip_y = sub_y + sub_h + self.sc(16);
-        let pill_y = chip_y + chip_h + self.sc(26);
+        let title_y = icon_y + icon_d + self.sc(18);
+        let sub_y = title_y + title_h + self.sc(4);
+        let chip_y = sub_y + sub_h + self.sc(18);
+        let pill_y = chip_y + chip_h + self.sc(28);
         HomeLayout { icon_y, title_y, sub_y, chip_y, pill_y }
     }
 
     fn layout_edit(&self) {
         let (cx0, cy0, cx1, cy1) = self.search_card_rect();
         let card_h = cy1 - cy0;
-        let edit_h = self.sc(34);
+        let edit_h = self.sc(32);
         let edit_y = cy0 + (card_h - edit_h) / 2;
         unsafe {
             let dc = GetDC(self.hwnd);
             let pill_w = if dc != 0 {
                 let old = SelectObject(dc, self.fonts.hint);
-                let pw = text_w(dc, "F5 重建") + self.sc(22);
+                let pw = text_w(dc, "F5 重建") + self.sc(24);
                 SelectObject(dc, old);
                 ReleaseDC(self.hwnd, dc);
                 pw
             } else {
-                self.sc(70)
+                self.sc(72)
             };
             let left = cx0 + self.sc(52);
             let right = cx1 - self.sc(14) - pill_w - self.sc(10);
@@ -1029,17 +1046,27 @@ impl App {
             for b in [
                 self.br_bg,
                 self.br_card,
-                self.br_ink,
                 self.br_hair,
+                self.br_sep,
                 self.br_accent,
                 self.br_hover,
                 self.br_pill,
+                self.br_fill,
                 self.br_accent_soft,
                 self.br_ok,
+                self.br_warn,
+                self.br_shadow,
+                self.br_footer,
             ] {
                 DeleteObject(b);
             }
-            for p in [self.pen_null, self.pen_hair, self.pen_accent, self.pen_muted] {
+            for p in [
+                self.pen_null,
+                self.pen_hair,
+                self.pen_accent,
+                self.pen_muted,
+                self.pen_white,
+            ] {
                 DeleteObject(p);
             }
         }
@@ -1226,20 +1253,20 @@ impl App {
 
     fn chip_rects(&self, hdc: HDC) -> Vec<(i32, i32, i32, i32)> {
         let hl = self.home_layout();
-        let chip_h = self.sc(34);
+        let chip_h = self.sc(36);
         let gap = self.sc(10);
         unsafe {
             let old = SelectObject(hdc, self.fonts.sub);
             let total: i32 = SAMPLE_QUERIES
                 .iter()
-                .map(|q| text_w(hdc, q) + self.sc(24))
+                .map(|q| text_w(hdc, q) + self.sc(28))
                 .sum::<i32>()
                 + gap * (SAMPLE_QUERIES.len() as i32 - 1);
             SelectObject(hdc, old);
             let mut x = ((self.width - total) / 2).max(self.pad_x());
             let mut rects = Vec::with_capacity(SAMPLE_QUERIES.len());
             for q in SAMPLE_QUERIES.iter() {
-                let w = text_w(hdc, q) + self.sc(24);
+                let w = text_w(hdc, q) + self.sc(28);
                 rects.push((x, hl.chip_y, x + w, hl.chip_y + chip_h));
                 x += w + gap;
             }
@@ -1252,7 +1279,7 @@ impl App {
             return None;
         }
         let hl = self.home_layout();
-        if y < hl.chip_y || y >= hl.chip_y + self.sc(34) {
+        if y < hl.chip_y || y >= hl.chip_y + self.sc(36) {
             return None;
         }
         unsafe {
@@ -1501,29 +1528,54 @@ impl App {
         self.draw_footer(hdc);
     }
 
-    /// 顶部悬浮搜索卡片：圆角白卡 + 放大镜图标 + 右侧 F5 重建胶囊
+    /// 顶部悬浮搜索卡片：SwiftUI 搜索框质感 —— 白底圆角、聚焦蓝描边 + 柔和光环、灰色放大镜与 F5 胶囊
     unsafe fn draw_search_card(&self, hdc: HDC) {
         let (cx0, cy0, cx1, cy1) = self.search_card_rect();
         let card_h = cy1 - cy0;
-        let radius = self.sc(16);
+        let radius = self.sc(14);
         let pen = if self.search_focused { self.pen_accent } else { self.pen_hair };
+
+        // 轻投影
+        self.round_box(
+            hdc,
+            cx0,
+            cy0 + self.sc(2),
+            cx1,
+            cy1 + self.sc(2),
+            radius,
+            self.br_shadow,
+            self.pen_null,
+        );
+        // 聚焦光环（SwiftUI focus ring 的柔和蓝晕）
+        if self.search_focused {
+            let halo = self.sc(4);
+            self.round_box(
+                hdc,
+                cx0 - halo,
+                cy0 - halo,
+                cx1 + halo,
+                cy1 + halo,
+                radius + halo,
+                self.br_accent_soft,
+                self.pen_null,
+            );
+        }
         self.round_box(hdc, cx0, cy0, cx1, cy1, radius, self.br_card, pen);
 
-        // 放大镜图标
+        // 放大镜图标（灰色，保持搜索框克制）
         let icx = cx0 + self.sc(26);
         let icy = cy0 + card_h / 2;
-        let icon_pen = if self.search_focused { self.pen_accent } else { self.pen_muted };
-        self.draw_magnifier(hdc, icx, icy, self.sc(7), icon_pen);
+        self.draw_magnifier(hdc, icx, icy, self.sc(8), self.pen_muted);
 
-        // 右侧 F5 重建胶囊
+        // 右侧 F5 重建胶囊（Apple 灰色填充胶囊按钮）
         SelectObject(hdc, self.fonts.hint);
         let label = "F5 重建";
-        let pw = text_w(hdc, label) + self.sc(22);
-        let ph = self.sc(26);
-        let px1 = cx1 - self.sc(14);
+        let pw = text_w(hdc, label) + self.sc(24);
+        let ph = self.sc(28);
+        let px1 = cx1 - self.sc(12);
         let px0 = px1 - pw;
         let py0 = cy0 + (card_h - ph) / 2;
-        self.round_box(hdc, px0, py0, px1, py0 + ph, ph / 2, self.br_pill, self.pen_null);
+        self.round_box(hdc, px0, py0, px1, py0 + ph, ph / 2, self.br_fill, self.pen_null);
         SetTextColor(hdc, C_MUTED);
         let mut rc_p = RECT { left: px0, top: py0, right: px1, bottom: py0 + ph };
         draw_text(hdc, label, &mut rc_p, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
@@ -1548,7 +1600,17 @@ impl App {
             let idx_opt = self.indexes[c].as_ref();
             let ready = self.slots[c] == SlotState::Ready;
 
-            // 卡片底：当前列朱红描边，其余细线描边
+            // 卡片底：轻投影 + 白卡；当前列系统蓝描边，其余细分隔线
+            self.round_box(
+                hdc,
+                x0,
+                card_top + self.sc(2),
+                x1,
+                card_bottom + self.sc(2),
+                self.sc(16),
+                self.br_shadow,
+                self.pen_null,
+            );
             self.round_box(
                 hdc,
                 x0,
@@ -1560,8 +1622,8 @@ impl App {
                 if active { self.pen_accent } else { self.pen_hair },
             );
 
-            // 盘符圆角徽标
-            let bs = self.sc(34);
+            // 盘符圆角徽标（SwiftUI 圆角方块图标）
+            let bs = self.sc(36);
             let bx = x0 + self.sc(14);
             let by = card_top + (header_h - bs) / 2;
             self.round_box(
@@ -1570,7 +1632,7 @@ impl App {
                 by,
                 bx + bs,
                 by + bs,
-                self.sc(9),
+                self.sc(10),
                 if active { self.br_accent } else { self.br_pill },
                 self.pen_null,
             );
@@ -1592,7 +1654,7 @@ impl App {
             };
             SelectObject(hdc, self.fonts.count);
             let cw_text = text_w(hdc, &count_text);
-            let ph = self.sc(24);
+            let ph = self.sc(26);
             let pw = cw_text + self.sc(16);
             let px1 = x1 - self.sc(12);
             let px0 = (px1 - pw).max(bx + bs + self.sc(44));
@@ -1638,7 +1700,7 @@ impl App {
                 rows_top - self.sc(6),
                 cw - self.sc(24),
                 1,
-                self.br_hair,
+                self.br_sep,
             );
 
             // 数据行
@@ -1655,14 +1717,15 @@ impl App {
                     let is_sel = active && pos as usize == self.sel_row;
                     let is_hover = self.hover == Some((c, pos as usize));
                     if is_sel {
+                        // SwiftUI 列表选中样式：系统蓝圆角胶囊 + 白色文字
                         self.round_box(
                             hdc,
                             rx0,
                             y0 + self.sc(2),
                             rx1,
                             y0 + row_h - self.sc(2),
-                            self.sc(10),
-                            self.br_ink,
+                            self.sc(8),
+                            self.br_accent,
                             self.pen_null,
                         );
                     } else if is_hover {
@@ -1672,7 +1735,7 @@ impl App {
                             y0 + self.sc(2),
                             rx1,
                             y0 + row_h - self.sc(2),
-                            self.sc(10),
+                            self.sc(8),
                             self.br_hover,
                             self.pen_null,
                         );
@@ -1709,24 +1772,45 @@ impl App {
         }
     }
 
-    /// 首页 / 无结果状态：居中欢迎区 + 可点击示例胶囊 + 各盘状态胶囊
+    /// 首页 / 无结果状态：SwiftUI 风格居中欢迎区（App 图标 + 大标题 + 说明 + 示例胶囊 + 磁盘状态卡片）
     unsafe fn draw_home(&self, hdc: HDC) {
         let w = self.width;
         let pad = self.pad_x();
         let hl = self.home_layout();
         let (title, sub) = self.empty_copy();
 
-        // 放大镜徽标
-        let d = self.sc(70);
+        // App 图标：系统蓝圆角方块（squircle 近似）+ 白色放大镜 + 轻投影
+        let d = self.sc(76);
         let cx = w / 2;
         let cy = hl.icon_y + d / 2;
-        self.round_box(hdc, cx - d / 2, cy - d / 2, cx + d / 2, cy + d / 2, d / 2, self.br_accent_soft, self.pen_null);
-        self.draw_magnifier(hdc, cx - self.sc(2), cy - self.sc(2), self.sc(11), self.pen_accent);
+        let icon_r = self.sc(18);
+        self.round_box(
+            hdc,
+            cx - d / 2,
+            cy - d / 2 + self.sc(4),
+            cx + d / 2,
+            cy + d / 2 + self.sc(4),
+            icon_r,
+            self.br_shadow,
+            self.pen_null,
+        );
+        self.round_box(
+            hdc,
+            cx - d / 2,
+            cy - d / 2,
+            cx + d / 2,
+            cy + d / 2,
+            icon_r,
+            self.br_accent,
+            self.pen_null,
+        );
+        // 白色放大镜（SF Symbols 风格的细圆环 + 斜柄）
+        self.draw_magnifier(hdc, cx - self.sc(2), cy - self.sc(2), self.sc(14), self.pen_white);
 
-        // 标题
+        // 大标题（SwiftUI .largeTitle 层级）
         SelectObject(hdc, self.fonts.title);
         SetTextColor(hdc, C_INK);
-        let title_h = self.sc(40);
+        let title_h = self.sc(42);
         let mut rc_t = RECT { left: pad, top: hl.title_y, right: w - pad, bottom: hl.title_y + title_h };
         draw_text(
             hdc,
@@ -1735,7 +1819,7 @@ impl App {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
         );
 
-        // 说明
+        // 次级说明（.subheadline，secondaryLabel）
         SelectObject(hdc, self.fonts.sub);
         SetTextColor(hdc, C_MUTED);
         let sub_h = self.sc(24);
@@ -1747,9 +1831,9 @@ impl App {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
         );
 
-        // 示例查询胶囊（可点击）
+        // 示例查询胶囊：白底细边，悬停时蓝染 + 系统蓝文字（SwiftUI .buttonStyle(.bordered))
         SelectObject(hdc, self.fonts.sub);
-        let chip_h = self.sc(34);
+        let chip_h = self.sc(36);
         let rects = self.chip_rects(hdc);
         for (i, q) in SAMPLE_QUERIES.iter().enumerate() {
             let (l, t, r, _b) = rects[i];
@@ -1766,31 +1850,42 @@ impl App {
             );
             SetTextColor(hdc, if hot { C_ACCENT } else { C_INK });
             let mut rc = RECT { left: l, top: t, right: r, bottom: t + chip_h };
-            draw_text(hdc, q, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            draw_text(hdc, q, &mut rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
 
-        // 各盘状态胶囊
+        // 各盘状态卡片（SwiftUI inset grouped 小卡片：白底圆角 + 轻投影 + 语义状态点）
         let n = self.slots.len();
         if n == 0 {
             return;
         }
         let gap = self.sc(10);
         let avail = w - 2 * pad;
-        let pw = ((avail - gap * (n as i32 - 1)) / n as i32).clamp(self.sc(100), self.sc(220));
+        let pw = ((avail - gap * (n as i32 - 1)) / n as i32).clamp(self.sc(108), self.sc(230));
         let total = n as i32 * pw + gap * (n as i32 - 1);
         let mut x = ((w - total) / 2).max(pad);
-        let ph = self.sc(42);
+        let ph = self.sc(48);
+        let radius = self.sc(14);
         for c in 0..n {
             let ready = self.slots[c] == SlotState::Ready;
             let indexing = self.slots[c] == SlotState::Indexing;
-            self.round_box(hdc, x, hl.pill_y, x + pw, hl.pill_y + ph, self.sc(12), self.br_card, self.pen_hair);
+            self.round_box(
+                hdc,
+                x,
+                hl.pill_y + self.sc(2),
+                x + pw,
+                hl.pill_y + ph + self.sc(2),
+                radius,
+                self.br_shadow,
+                self.pen_null,
+            );
+            self.round_box(hdc, x, hl.pill_y, x + pw, hl.pill_y + ph, radius, self.br_card, self.pen_hair);
 
-            // 状态点
+            // 状态点：系统绿就绪 / 系统橙索引中 / 灰色等待
             let dot = self.sc(8);
-            let dx = x + self.sc(14);
+            let dx = x + self.sc(16);
             let dy = hl.pill_y + (ph - dot) / 2;
             let dot_brush = if indexing {
-                self.br_accent
+                self.br_warn
             } else if ready {
                 self.br_ok
             } else {
@@ -1803,7 +1898,7 @@ impl App {
             SetTextColor(hdc, C_INK);
             let drive = &self.drives[c];
             let dw = text_w(hdc, drive);
-            let tx = dx + dot + self.sc(8);
+            let tx = dx + dot + self.sc(9);
             let mut rc_d = RECT { left: tx, top: hl.pill_y, right: tx + dw + self.sc(4), bottom: hl.pill_y + ph };
             draw_text(hdc, drive, &mut rc_d, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
@@ -1818,8 +1913,8 @@ impl App {
             };
             SelectObject(hdc, self.fonts.count);
             SetTextColor(hdc, if ready { C_MUTED } else { C_FAINT });
-            let sx = tx + dw + self.sc(8);
-            let rx = x + pw - self.sc(12);
+            let sx = tx + dw + self.sc(10);
+            let rx = x + pw - self.sc(14);
             if rx > sx + self.sc(8) {
                 let mut rc_st = RECT { left: sx, top: hl.pill_y, right: rx, bottom: hl.pill_y + ph };
                 draw_text(
@@ -1833,13 +1928,17 @@ impl App {
         }
     }
 
-    /// 底部状态栏：状态圆点 + 状态文字 + 快捷键 + 选中项完整路径
+    /// 底部状态栏：macOS 风格状态栏材质底 + 状态点 + 状态文字 + 快捷键键帽 + 选中项完整路径
     unsafe fn draw_footer(&self, hdc: HDC) {
         let w = self.width;
         let pad = self.pad_x();
         let fh = self.footer_h();
         let row_h = self.sc(FOOTER_TOP_H);
         let sy = self.height - fh;
+
+        // 状态栏底色与顶部分隔线
+        self.fill(hdc, 0, sy, w, fh, self.br_footer);
+        self.fill(hdc, 0, sy, w, 1, self.br_sep);
 
         let ready_cnt = self.slots.iter().filter(|s| **s == SlotState::Ready).count();
         let total_indexed: usize = self.indexes.iter().filter_map(|o| o.as_ref()).map(|i| i.len()).sum();
@@ -1855,11 +1954,11 @@ impl App {
             format!("索引就绪 · {} 个盘 · {} 项", ready_cnt, commas(total_indexed))
         };
 
-        // 状态点
+        // 状态点：索引中系统橙，就绪系统绿
         let dot = self.sc(8);
         let dx = pad + self.sc(2);
         let dy = sy + (row_h - dot) / 2;
-        let dot_brush = if self.indexing { self.br_accent } else { self.br_ok };
+        let dot_brush = if self.indexing { self.br_warn } else { self.br_ok };
         self.round_box(hdc, dx, dy, dx + dot, dy + dot, dot / 2, dot_brush, self.pen_null);
 
         // 左侧状态文字
@@ -1919,7 +2018,7 @@ impl App {
 
         // 底部完整路径行：选中结果后显示「完整路径」，复制成功后标签短暂变绿提示
         let path_top = sy + row_h;
-        self.fill(hdc, pad, path_top, (w - pad * 2).max(0), self.sc(1).max(1), self.br_hair);
+        self.fill(hdc, pad, path_top, (w - pad * 2).max(0), self.sc(1).max(1), self.br_sep);
         let selected = self.selected_path();
         let copied = self.path_copied && selected.is_some();
         let label = if copied { "已复制完整路径" } else { "完整路径" };
@@ -1962,7 +2061,7 @@ impl App {
         }
     }
 
-    /// 一行结果：所在目录用灰色小字，文件名用墨色加粗；选中时反白
+    /// 一行结果：所在目录用次要文字，文件名用主文字加粗；选中时在系统蓝胶囊上反白
     unsafe fn draw_row(&self, hdc: HDC, path: &str, left: i32, y0: i32, avail: i32, row_h: i32, is_sel: bool) {
         let (parent, name) = match path.rfind('\\') {
             Some(i) if i + 1 < path.len() => (&path[..=i], &path[i + 1..]),
@@ -1970,7 +2069,7 @@ impl App {
         };
         // 文件名始终从列左边对齐起笔：先写加粗文件名，再在右侧跟一段灰色目录（放不下就省略或隐藏）
         let strong = if is_sel { C_CARD } else { C_INK };
-        let muted = if is_sel { C_ON_INK_MUTED } else { C_MUTED };
+        let muted = if is_sel { C_ON_ACCENT_MUTED } else { C_MUTED };
         let v_flags = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
         let gap = self.sc(8);
 

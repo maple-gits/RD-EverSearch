@@ -45,10 +45,10 @@
 - **基于 Rust 重写**：Rust 2021 edition 实现，零第三方依赖，`Cargo.toml` 的 `[dependencies]` 为空。
 - **毫秒级搜索**：纯内存扫描全盘文件名索引，五盘约 91 万条目下查询 `*.pdf` 约 44 ms。
 - **按盘分列**：每个磁盘一张独立白色圆角卡片，命中数、卷标和当前列一目了然；固定盘、U 盘和移动硬盘都会列出。
-- **现代原生界面**：冷灰画布 + 纯白卡片 + 朱红强调色 + 翠绿状态点；纯 Win32/GDI 自绘，支持 150% 高 DPI。
+- **现代原生界面**：按 Apple SwiftUI / macOS HIG 视觉语言重做 —— 分组浅灰画布 + 纯白圆角卡片 + 系统蓝强调色 + 系统绿/橙状态点；纯 Win32/GDI 自绘，支持 150% 高 DPI。
 - **双版本严格隔离**：图形版 `RD-EverSearch.exe` 与命令行版 `RD-EverSearch-CLI.exe` 通过 Cargo feature 分别单独编译，互不包含对方代码与文案。
 - **无需管理员权限**：普通权限即可运行、安装和卸载；不联网、不上传数据，只读取文件名、目录树与属性。
-- **轻量便携**：图形版约 443 KB，安装包约 728 KB，CLI 压缩包约 263 KB。
+- **轻量便携**：图形版约 444 KB，安装包约 729 KB，CLI 压缩包约 263 KB。
 
 ## 下载与安装
 
@@ -56,8 +56,8 @@
 
 | 版本 | 文件 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| 图形界面安装版 | [`dist/RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 745,472 B（约 728 KB） | 双击进入安装向导，之后从桌面 / 开始菜单打开图形版 |
-| 命令行版 | [`dist/RD-EverSearch-CLI-1.0.0-win64.zip`](dist/RD-EverSearch-CLI-1.0.0-win64.zip) | 269,788 B（约 263 KB） | 解压即用，内含 `RD-EverSearch-CLI.exe` 和 `使用说明.txt` |
+| 图形界面安装版 | [`dist/RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 746,496 B（约 729 KB） | 双击进入安装向导，之后从桌面 / 开始菜单打开图形版 |
+| 命令行版 | [`dist/RD-EverSearch-CLI-1.0.0-win64.zip`](dist/RD-EverSearch-CLI-1.0.0-win64.zip) | 269,791 B（约 263 KB） | 解压即用，内含 `RD-EverSearch-CLI.exe` 和 `使用说明.txt` |
 | 校验文件 | [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt) | — | 上面两个发行物的 SHA-256 校验清单 |
 
 > 也可以把 `dist/` 下的安装包和压缩包上传到 GitHub Releases，仓库首页的 Releases 区域即可直接下载。
@@ -116,11 +116,11 @@ Get-FileHash .\RD-EverSearch-CLI-1.0.0-win64.zip -Algorithm SHA256
 直接双击 `RD-EverSearch.exe`，或在终端输入 `RD-EverSearch.exe` 回车，会弹出窗口并自动置前，不占用终端。
 
 - **实时搜索**：每输入或删除一个字就立即重新搜索，底部状态栏显示总命中数和耗时。
-- **按盘结果卡片**：每列一个盘，卡片头部显示盘符徽标、卷标和 `命中数 项` 胶囊，当前列使用朱红色徽标与描边。
-- **结果行**：文件名使用墨色粗体，所在目录跟在后面用灰色显示；文件名过长时截断文件名，目录过长时缩成 `…\最后几级\`。
+- **按盘结果卡片**：每列一个盘，卡片头部显示盘符徽标、卷标和 `命中数 项` 胶囊，当前列使用系统蓝徽标与描边。
+- **结果行**：文件名使用主文字粗体，所在目录跟在后面用次要灰色显示；文件名过长时截断文件名，目录过长时缩成 `…\最后几级\`。
 - **右键菜单**：在结果行上右键可「打开文件」「在资源管理器中定位」「复制完整路径」；复制成功后底部路径标签显示「已复制完整路径」。
 - **完整路径**：选中任意结果后，底部状态栏第二行显示该文件的完整路径；未选中时提示右键菜单用法。
-- **首页**：放大镜徽标 + “输入文件名，立即搜索” + 三枚可点击示例胶囊（`*.pdf`、`ext:png is:dir`、`-ext:tmp`）+ 各盘状态胶囊（绿点 = 已就绪，朱红点 = 索引中）。
+- **首页**：系统蓝圆角 App 图标 + “输入文件名，立即搜索” + 三枚可点击示例胶囊（`*.pdf`、`ext:png is:dir`、`-ext:tmp`）+ 各盘状态卡片（绿点 = 已就绪，橙点 = 索引中）。
 - **后台建索引**：索引在线程中建立，界面不卡顿；每就绪一个盘就立刻可以搜索该盘。
 
 | 操作 | 作用 |
@@ -170,20 +170,20 @@ RD-EverSearch-CLI.exe --help
 
 ## 界面设计
 
-界面按 `design-taste-frontend` / Taste Skill 的“克制的工具界面”方向重做，采用现代卡片式布局：悬浮圆角搜索卡片 + 按盘独立的白色圆角卡片 + 胶囊式标签和键帽提示。
+界面按 **Apple SwiftUI / macOS Human Interface Guidelines** 的视觉规则重做：语义色、字体层级、圆角卡片、焦点环、胶囊控件与轻投影。SwiftUI 本身只能在 Apple 平台运行，因此这里把它的设计语言落到现有纯 Win32/GDI 绘制层，保持零依赖单 exe。
 
 | 项 | 做法 |
 | --- | --- |
-| 底色 / 文字 | 冷灰画布 `#F2F3F5` + 纯白卡片 `#FFFFFF`，墨色 `#111827`，中性灰 `#6B7280` 做次级信息，细线 `#E5E7EB` |
-| 强调色 | 朱红 `#DE492B`：搜索焦点描边、当前列徽标与卡片描边、示例胶囊悬停；翠绿 `#16A36A` 仅用于「索引就绪」状态点 |
-| 字体 | `Segoe UI Variable Display` + `Segoe UI Variable Text`，中文由 GDI 自动回退微软雅黑 |
-| 层级 | 标题 26px 粗体；文件名 15px 粗体；目录 14px 常规灰；计数/卷标 13px 胶囊；快捷键 12px 键帽 |
-| 选中 | 墨色圆角胶囊反白（文件名纯白、目录浅灰），当前列朱红描边 + 朱红盘符徽标 + 墨色选中行 |
-| 搜索框 | 白色圆角卡片内嵌原生 EDIT（输入法可用），左侧放大镜图标，右侧 `F5 重建` 胶囊；聚焦 2px 朱红描边 |
-| 首页 | 浅朱红圆形放大镜徽标、标题、说明、三枚可点击示例胶囊、各盘状态胶囊（绿点/朱红点/灰点） |
-| 缩放 | `SetProcessDPIAware` + 按系统 DPI 缩放所有尺寸、字体和圆角（已按 150% DPI 实测） |
-| 滚动条 | 首页自动隐藏，结果页才出现，避免空白页右侧留一条灰轨 |
-| 底部状态栏 | 两行：顶部状态圆点 + 命中统计 + 键帽提示（含「右键 菜单」）；底部完整路径行显示选中结果的完整路径，复制成功后标签变绿提示 |
+| 底色 / 文字 | 分组浅灰画布 `#F5F5F7` + 纯白卡片 `#FFFFFF`；主文字 `#1D1D1F`（label）、次文字 `#6E6E73`（secondaryLabel）、辅助文字 `#86868B`，分隔线 `#E5E5EA` / 边框 `#D2D2D7` |
+| 强调色 | 系统蓝 `#007AFF`（systemBlue）：搜索框聚焦描边与光环、当前列徽标/描边、示例胶囊悬停、选中行胶囊；系统绿 `#34C759` 表示就绪，系统橙 `#FF9F0A` 表示索引中 |
+| 字体 | `Segoe UI Variable Display` + `Segoe UI Variable Text`（Windows 上对应 SwiftUI 的 SF Pro 层级），中文由 GDI 自动回退微软雅黑 |
+| 层级 | 首页大标题 28px 粗体；搜索文本 19px；文件名 15px 粗体；目录 13px 常规；计数 12px 胶囊；底部状态 12px；快捷键 12px 键帽 |
+| 卡片 | 16px 圆角白卡 + 细边框 + 轻投影；卡片头部盘符圆角方块徽标（当前列系统蓝底白字）、卷标和计数胶囊 |
+| 选中 | SwiftUI 列表样式：选中行是系统蓝圆角胶囊 + 白色粗体文件名 + 浅蓝目录文字；悬停行是 `#F2F2F7` 圆角胶囊 |
+| 搜索框 | 悬浮白底圆角卡片，左侧灰色放大镜，内嵌原生 EDIT（输入法可用），右侧 `F5 重建` 灰色胶囊；聚焦时 2px 系统蓝描边 + 4px 浅蓝光环 |
+| 首页 | 系统蓝圆角方块 App 图标（白色放大镜 + 轻投影）、大标题、次级说明、白底胶囊示例查询、各盘状态卡片（绿点就绪 / 橙点索引中 / 灰点等待） |
+| 状态栏 | 底部 macOS 风格浅色状态栏材质底 `#FAFAFC`：状态点 + 命中统计 + 快捷键键帽；第二行完整路径，复制成功后标签显示系统绿 |
+| 缩放 / 滚动 | `SetProcessDPIAware` + 按系统 DPI 缩放所有尺寸、字体和圆角（已按 150% DPI 实测）；首页自动隐藏滚动条，结果页才显示 |
 
 ## 工作原理与性能
 
@@ -246,9 +246,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 
 | 组件 | 构建命令 | 大小 |
 | --- | --- | --- |
-| 图形版 `RD-EverSearch.exe` | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 453,120 B（约 443 KB） |
+| 图形版 `RD-EverSearch.exe` | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 454,144 B（约 444 KB） |
 | 命令行版 `RD-EverSearch-CLI.exe` | `cargo build --release --no-default-features --features cli --bin rd-eversearch-cli` | 526,848 B（约 515 KB） |
-| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | 在 `installer/` 中 `cargo build --release` | 745,472 B（约 728 KB） |
+| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | 在 `installer/` 中 `cargo build --release` | 746,496 B（约 729 KB） |
 
 实现方式：
 
@@ -268,7 +268,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 │   ├── bin/
 │   │   ├── rd-eversearch.rs           # GUI 入口（仅 gui feature，Windows 子系统）
 │   │   └── rd-eversearch-cli.rs       # CLI 入口（仅 cli feature，控制台子系统）
-│   ├── gui.rs                         # 纯 Win32 图形界面（现代卡片式 UI）
+│   ├── gui.rs                         # 纯 Win32 图形界面（Apple SwiftUI 视觉语言）
 │   ├── cli.rs                         # 命令行解析与交互循环
 │   ├── build.rs                       # 两版共用的索引构建逻辑
 │   ├── sys.rs                         # 最小 FFI + 盘符枚举 + 卷标读取
@@ -302,7 +302,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 | 二进制隔离核查 | 图形版不含 `RD-EverSearch-CLI` / `交互命令行` / `--fresh` / CLI 帮助；CLI 版不含 `RDEverSearchMainWindowClass` / 图形窗口快捷键 / GDI 窗口代码；安装程序不含 CLI 内容 |
 | 命令行版 | `RD-EverSearch-CLI.exe -V` 输出 `RD-EverSearch 1.0.0`；zip 解压后查询 `screenshot` 命中 589 项、约 30 ms；交互模式输入编号定位已实测（含空格与中文路径，资源管理器正确打开所在目录并选中目标文件） |
 | 安装与卸载 | 含空格路径 `…\my apps\RD-EverSearch tool` 全链路通过；写入程序、`uninstall.exe`、两个 `.lnk` 和 HKCU 卸载登记；卸载后安装目录、快捷方式、注册表项全部清除 |
-| 图形界面 | 150% DPI（窗口 1800×1140 物理像素）下首页与 `*.pdf` 五盘卡片结果页、底部完整路径行实测通过；右键结果行弹出原生菜单（窗口类 `#32768`）并正常关闭；点击示例胶囊可切换到结果页（106 项、约 50 ms、5 个盘） |
+| 图形界面 | 150% DPI（首页客户区 1778×1114、结果页 1752×1114 物理像素）下 SwiftUI 风格首页与 `*.pdf` 五盘卡片结果页实测通过：系统蓝焦点描边/光环、选中行蓝色胶囊与底部完整路径行显示正常；右键结果行弹出原生菜单（窗口类 `#32768`）；结果列卡片、计数胶囊与状态栏布局随 DPI 正常缩放 |
 | 单元测试 | `cargo test --release` 通过 |
 | 一键构建 | `scripts/build-dist.ps1` 重建 GUI-only、CLI-only、安装程序、zip 和校验文件通过 |
 

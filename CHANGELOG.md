@@ -2,6 +2,18 @@
 
 本项目（**RD-EverSearch**，RD = Rust × 豆包，EverSearch = Everything 风格的文件搜索）遵循语义化版本号（`主版本.次版本.修订号`）。
 
+## 界面重做：Apple SwiftUI 视觉语言（2026-12-29，版本号仍为 1.0.0）
+
+- 主界面按 **Apple SwiftUI / macOS Human Interface Guidelines** 规则重新设计，同时保留纯 Win32/GDI 单文件 exe 与零第三方依赖（SwiftUI 仅支持 Apple 平台，这里将其设计语言映射到现有绘制层）
+- 语义色板：分组浅灰画布 `#F5F5F7` + 纯白卡片 `#FFFFFF`；主文字 `#1D1D1F`、次文字 `#6E6E73`、辅助文字 `#86868B`、分隔线 `#E5E5EA` / 边框 `#D2D2D7`；强调色改为系统蓝 `#007AFF`，就绪状态改为系统绿 `#34C759`，索引中改为系统橙 `#FF9F0A`
+- 搜索框：白底圆角悬浮卡片 + 轻投影，聚焦时 2px 系统蓝描边 + 4px 浅蓝聚焦光环，灰色放大镜图标，右侧 `F5 重建` 改为灰色填充胶囊按钮
+- 首页：系统蓝圆角方块 App 图标（白色放大镜 + 轻投影）、大标题、次级说明、白底胶囊示例查询（悬停蓝染 + 系统蓝文字）、各盘状态卡片（轻投影 + 语义状态点）
+- 结果卡片：白卡 + 细边框 + 轻投影，当前列系统蓝描边与蓝色盘符圆角徽标；选中行改为 SwiftUI 列表样式——系统蓝圆角胶囊 + 白色文件名 + 浅蓝目录文字；悬停行为 `#F2F2F7` 圆角胶囊
+- 底部状态栏：macOS 风格浅色材质底 `#FAFAFC` + 顶部分隔线；索引状态点用系统橙、就绪用系统绿；保留快捷键键帽与第二行完整路径/复制成功绿色提示
+- 字号层级对齐 SwiftUI：大标题 28px 粗体、搜索文本 19px、文件名 15px 粗体、目录 13px、计数/状态 12px；中文仍由 GDI 自动回退微软雅黑
+- 同步重建：`RD-EverSearch.exe` 454,144 B、`RD-EverSearch-Setup-1.0.0.exe` 746,496 B（`ed075103b191a78eedf196c347523c1a93fc10ee15874cae9a02cf46466322e9`）；CLI 未改动（zip 保持 269,791 B）；`rust-everything` 的 `ers.exe` 同步为 464,896 B 并重拍截图
+- `README.md` 界面设计章节与界面预览截图更新为 SwiftUI 视觉规范；`rust-everything/README.md` 同步更新
+
 ## 修复（2026-12-29）
 
 - 修复 CLI 交互模式输入结果编号后跳到默认桌面/文档而不是文件所在地的问题：改用 `std::os::windows::process::CommandExt::raw_arg` 把 `explorer.exe /select,"路径"` 原样传给资源管理器，不再让 `Command::arg` 二次转义引号导致 `/select` 失效

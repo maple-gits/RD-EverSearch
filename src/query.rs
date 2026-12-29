@@ -88,7 +88,7 @@ impl Query {
                 }
             }
 
-            if let Some(rest) = body.strip_prefix("path:") {
+            if let Some(rest) = strip_prefix_ci(body, "path:") {
                 let t = Term::from(rest);
                 if neg {
                     q.not_name_terms.push(t);
@@ -143,6 +143,16 @@ impl Query {
             }
         }
         true
+    }
+}
+
+/// ASCII 前缀匹配（忽略大小写），返回原串去掉前缀后的部分
+fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let pb = prefix.as_bytes();
+    if s.len() >= pb.len() && s.as_bytes()[..pb.len()].eq_ignore_ascii_case(pb) {
+        Some(&s[pb.len()..])
+    } else {
+        None
     }
 }
 
@@ -378,6 +388,27 @@ mod tests {
         assert!(Query::parse("-tmp").is_empty());
         assert!(Query::parse("").is_empty());
         assert!(!Query::parse("is:dir").is_empty());
+    }
+
+    #[test]
+    fn case_insensitive_query_syntax() {
+        // 前缀写法（PATH: / EXT: / IS:）也必须忽略大小写
+        let q = Query::parse(r"PATH:C:\USERS\G3810 -EXT:TMP");
+        assert_eq!(q.name_terms.len(), 0);
+        assert_eq!(q.path_terms.len(), 1);
+        assert_eq!(q.not_exts, vec!["tmp".to_string()]);
+        assert!(term_matches(&q.path_terms[0], r"C:\Users\g3810\notes.txt"));
+        assert!(!term_matches(&q.path_terms[0], r"D:\Users\g3810\notes.txt"));
+
+        let q = Query::parse("EXT:RS,EXE IS:FILE");
+        assert!(q.file_only);
+        assert!(q.matches_name("APP.EXE"));
+        assert!(q.matches_name("main.rs"));
+        assert!(!q.matches_name("main.rs.bak"));
+
+        let q = Query::parse("Path:C:\\USERS\\G3810");
+        assert_eq!(q.path_terms.len(), 1);
+        assert!(q.path_terms.iter().all(|t| term_matches(t, r"c:\users\g3810\file.txt")));
     }
 
     #[test]

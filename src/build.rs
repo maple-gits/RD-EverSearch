@@ -59,7 +59,7 @@ pub(crate) fn build_one(drive: &str, fresh: bool, opts: &BuildOpts) -> Index {
     }
 
     let t0 = Instant::now();
-    let idx = if mft::is_ntfs(drive) {
+    let mut idx = if mft::is_ntfs(drive) {
         match mft::read_mft(drive) {
             Ok(recs) => Index::from_records(drive, recs),
             Err(code) => {
@@ -86,6 +86,10 @@ pub(crate) fn build_one(drive: &str, fresh: bool, opts: &BuildOpts) -> Index {
         }
         walk::walk_drive(drive)
     };
+
+    // 统一为目录符号链接 / junction 追加「链接路径」别名子树：
+    // 让软链接路径和本地真实路径都能被检索到，同时避免死循环。
+    walk::expand_reparse_dirs(&mut idx);
 
     if opts.verbose {
         let src = match idx.source {

@@ -56,8 +56,8 @@
 
 | 版本 | 文件 | 大小 | 说明 |
 | --- | --- | --- | --- |
-| 图形界面安装版 | [`dist/RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 746,496 B（约 729 KB） | 双击进入安装向导，之后从桌面 / 开始菜单打开图形版 |
-| 命令行版 | [`dist/RD-EverSearch-CLI-1.0.0-win64.zip`](dist/RD-EverSearch-CLI-1.0.0-win64.zip) | 269,791 B（约 263 KB） | 解压即用，内含 `RD-EverSearch-CLI.exe` 和 `使用说明.txt` |
+| 图形界面安装版 | [`dist/RD-EverSearch-Setup-1.0.0.exe`](dist/RD-EverSearch-Setup-1.0.0.exe) | 758,784 B（约 741 KB） | 双击进入安装向导，之后从桌面 / 开始菜单打开图形版 |
+| 命令行版 | [`dist/RD-EverSearch-CLI-1.0.0-win64.zip`](dist/RD-EverSearch-CLI-1.0.0-win64.zip) | 276,199 B（约 270 KB） | 解压即用，内含 `RD-EverSearch-CLI.exe` 和 `使用说明.txt` |
 | 校验文件 | [`dist/SHA256SUMS.txt`](dist/SHA256SUMS.txt) | — | 上面两个发行物的 SHA-256 校验清单 |
 
 > 也可以把 `dist/` 下的安装包和压缩包上传到 GitHub Releases，仓库首页的 Releases 区域即可直接下载。
@@ -122,6 +122,7 @@ Get-FileHash .\RD-EverSearch-CLI-1.0.0-win64.zip -Algorithm SHA256
 - **完整路径**：选中任意结果后，底部状态栏第二行显示该文件的完整路径；未选中时提示右键菜单用法。
 - **首页**：系统蓝圆角 App 图标 + “输入文件名，立即搜索” + 三枚可点击示例胶囊（`*.pdf`、`ext:png is:dir`、`-ext:tmp`）+ 各盘状态卡片（绿点 = 已就绪，橙点 = 索引中）。
 - **后台建索引**：索引在线程中建立，界面不卡顿；每就绪一个盘就立刻可以搜索该盘。
+- **软链接与本地文件同时可搜**：目录符号链接 / junction（如 `.user_skills`）会展开一份「链接路径」别名索引，搜索时同时出现本地真实路径和软链接路径；悬空链接跳过，环路自动截断。
 
 | 操作 | 作用 |
 | --- | --- |
@@ -157,6 +158,8 @@ RD-EverSearch-CLI.exe --help
 | `is:dir` / `is:file` | 只看目录 / 只看文件 | `node_modules is:dir` |
 | `path:xxx` 或含 `\` 的词 | 在完整路径中匹配 | `path:\src\main`、`Users\g3810` |
 | `-xxx` / `-ext:tmp` | 排除 | `*.log -old`、`-ext:tmp` |
+
+> 查询不区分大小写：普通关键词、通配符、`ext:` / `EXT:`、`is:` / `IS:`、`path:` / `PATH:` 都按同一规则匹配。
 
 ### 命令行选项
 
@@ -246,9 +249,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-dist.ps1
 
 | 组件 | 构建命令 | 大小 |
 | --- | --- | --- |
-| 图形版 `RD-EverSearch.exe` | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 454,144 B（约 444 KB） |
-| 命令行版 `RD-EverSearch-CLI.exe` | `cargo build --release --no-default-features --features cli --bin rd-eversearch-cli` | 526,848 B（约 515 KB） |
-| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | 在 `installer/` 中 `cargo build --release` | 746,496 B（约 729 KB） |
+| 图形版 `RD-EverSearch.exe` | `cargo build --release --no-default-features --features gui --bin rd-eversearch` | 466,432 B（约 456 KB） |
+| 命令行版 `RD-EverSearch-CLI.exe` | `cargo build --release --no-default-features --features cli --bin rd-eversearch-cli` | 538,624 B（约 526 KB） |
+| 安装程序 `rd-eversearch-setup.exe` → `RD-EverSearch-Setup-1.0.0.exe` | 在 `installer/` 中 `cargo build --release` | 758,784 B（约 741 KB） |
 
 实现方式：
 

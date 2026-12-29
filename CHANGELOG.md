@@ -2,6 +2,15 @@
 
 本项目（**RD-EverSearch**，RD = Rust × 豆包，EverSearch = Everything 风格的文件搜索）遵循语义化版本号（`主版本.次版本.修订号`）。
 
+## 检索修复：软链接别名索引 + 大小写不敏感（2026-12-29，版本号仍为 1.0.0）
+
+- 修复目录符号链接 / junction 只出现链接本身、搜不到其下文件的问题：GUI 与 CLI 共用的索引构建流程新增 `expand_reparse_dirs`，对用户创建的目录链接额外展开一份「链接路径」子树，搜索同一文件时同时出现本地真实路径和软链接路径（例如 `E:\agent-resource\dou\ppt-master\SKILL.md` 与 `C:\...\.user_skills\ppt-master\SKILL.md`）
+- 展开时跳过隐藏 / 系统的 Windows 兼容性 junction 与悬空链接，带环检测（自指、祖先目录、互指环）和跟随数量 / 深度上限，避免死循环与索引膨胀；目录链接条目同时保留 `DIR` 标志，GUI 可正确按文件夹打开 / 定位
+- 索引缓存格式升级为 `ERSIDX02`，旧缓存自动失效并重建，避免继续使用不含软链接别名路径的旧索引
+- 大小写不敏感补齐：`path:` 前缀改为不区分大小写（`PATH:` / `Path:` 与 `ext:` / `EXT:`、`is:` / `IS:` 一致），普通关键词、通配符、路径词继续走 ASCII 快路径 / Unicode 小写化匹配；新增单元测试覆盖 `PATH:`、`EXT:`、`IS:` 混合大小写
+- 新增 junction 展开与环检测单元测试，`cargo test --release` 6 项全部通过；实测 CLI 重建索引后 `ppt-master` / `PPT-MASTER` 均返回本地路径与软链接路径两条结果，`PATH:E:\AGENT-RESOURCE\DOU` 也能正常命中
+- 同步重建发行物：`RD-EverSearch.exe` 466,432 B、`RD-EverSearch-CLI.exe` 538,624 B、CLI zip 276,199 B（`a17042e79bc556d7596b0487301b988d986eb76163204293fc66427dbdde8124`）、`RD-EverSearch-Setup-1.0.0.exe` 758,784 B（`a70051a1e063984c08d7c2df2cc89467122c143e8e79cf9b0b0597d20256baf4`），`dist/SHA256SUMS.txt` 已更新
+
 ## 界面重做：Apple SwiftUI 视觉语言（2026-12-29，版本号仍为 1.0.0）
 
 - 主界面按 **Apple SwiftUI / macOS Human Interface Guidelines** 规则重新设计，同时保留纯 Win32/GDI 单文件 exe 与零第三方依赖（SwiftUI 仅支持 Apple 平台，这里将其设计语言映射到现有绘制层）

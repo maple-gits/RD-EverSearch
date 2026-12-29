@@ -13,7 +13,7 @@ use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-const MAGIC: &[u8; 8] = b"ERSIDX01";
+const MAGIC: &[u8; 8] = b"ERSIDX02";
 
 pub fn cache_dir() -> PathBuf {
     match std::env::var_os("LOCALAPPDATA") {

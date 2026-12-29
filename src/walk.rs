@@ -5,22 +5,35 @@
 //!    一次取更大的目录缓冲，比标准库 `read_dir` 少很多系统调用；
 //! 2. 把盘符根目录下的每个顶层目录丢进线程池并行遍历（NVMe/SSD 上能明显摊薄单目录延迟），
 //!    各线程先写自己的局部片段，最后按序拼进全局索引，几乎无锁竞争。
+//!
+//! 另外，遍历索引和 MFT 索引都会统一调用 [`expand_reparse_dirs`]：
+//! 对用户创建的目录符号链接 / junction（非隐藏、非系统兼容链接）额外展开一份子树，
+//! 让链接路径和本地真实路径都能被检索到；同时做环检测，避免死循环或重复膨胀。
 #![allow(non_snake_case)]
 
 use crate::index::{Index, Source, ATTR_DIR, ATTR_REPARSE, ROOT};
 use crate::sys::{HANDLE, INVALID_HANDLE_VALUE};
 use std::collections::VecDeque;
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::mem::zeroed;
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 const FIND_EX_INFO_BASIC: i32 = 1;
 const FIND_EX_SEARCH_NAME_MATCH: i32 = 0;
 const FIND_FIRST_EX_LARGE_FETCH: u32 = 0x2;
 const MAX_DEPTH: u32 = 48;
+/// 单次建索引最多跟随的目录链接数，防止异常磁盘结构导致索引无限膨胀
+const MAX_FOLLOW_LINKS: usize = 512;
+/// 目录链接展开进索引的最大层数
+const MAX_FOLLOW_DEPTH: u32 = 32;
 
 #[repr(C)]
 struct FILETIME {
@@ -99,6 +112,74 @@ unsafe fn for_each_child(dir_path: &[u16], mut f: impl FnMut(&[u16], u32)) {
     FindClose(h);
 }
 
+fn child_path(parent: &[u16], name: &[u16]) -> Vec<u16> {
+    let mut child: Vec<u16> = Vec::with_capacity(parent.len() + name.len() + 2);
+    child.extend_from_slice(parent);
+    if !child.ends_with(&[b'\\' as u16]) {
+        child.push(b'\\' as u16);
+    }
+    child.extend_from_slice(name);
+    child
+}
+
+fn os_path(wide: &[u16]) -> PathBuf {
+    PathBuf::from(OsString::from_wide(wide))
+}
+
+/// 把 `\\?\C:\...` / `\\?\UNC\...` 规范成普通路径并转小写，用于不区分大小写的比较
+fn normalize_canonical(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", rest)
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.into_owned()
+    };
+    let trimmed = s.trim_end_matches('\\');
+    if trimmed.is_empty() {
+        s.to_lowercase()
+    } else {
+        trimmed.to_lowercase()
+    }
+}
+
+/// `prefix` 是否等于 `full` 或是它的目录前缀（按 `\` 边界）
+fn path_is_prefix(prefix: &str, full: &str) -> bool {
+    if prefix.is_empty() {
+        return true;
+    }
+    if prefix == full {
+        return true;
+    }
+    full.len() > prefix.len()
+        && full.starts_with(prefix)
+        && full.as_bytes()[prefix.len()] == b'\\'
+}
+
+/// 解析目录链接/junction 的目标真实目录；目标不存在（悬空链接）或不是目录时返回 None
+fn resolve_dir_link(wide: &[u16]) -> Option<String> {
+    let p = os_path(wide);
+    let meta = std::fs::metadata(&p).ok()?;
+    if !meta.is_dir() {
+        return None;
+    }
+    let canon = std::fs::canonicalize(&p).ok()?;
+    Some(normalize_canonical(&canon))
+}
+
+/// 把当前逻辑路径（小写）映射到真实路径：依次应用当前 DFS 链上的目录链接别名
+fn map_canonical(logical_lower: &str, aliases: &[(String, String)]) -> String {
+    let mut cur = logical_lower.to_string();
+    for (logical, target) in aliases {
+        if path_is_prefix(logical, &cur) {
+            let suffix = &cur[logical.len()..];
+            cur = format!("{}{}", target, suffix);
+        }
+    }
+    cur
+}
+
 /// 深度优先遍历一个子树（串行，供线程池里的每个任务调用）
 fn walk_subtree(start_path: Vec<u16>, root_name: String) -> Frag {
     let mut frag = Frag {
@@ -117,22 +198,18 @@ fn walk_subtree(start_path: Vec<u16>, root_name: String) -> Frag {
                 frag.parents.push(dir_idx);
                 let is_reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
                 let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
+                let mut flag = 0u8;
+                if is_dir {
+                    flag |= ATTR_DIR;
+                }
                 if is_reparse {
-                    // 符号链接 / 目录联接（junction）不跟随，避免死循环
-                    frag.flags.push(ATTR_REPARSE);
-                } else if is_dir {
-                    frag.flags.push(ATTR_DIR);
-                    if depth < MAX_DEPTH {
-                        let mut child: Vec<u16> = Vec::with_capacity(dir_path.len() + name.len() + 2);
-                        child.extend_from_slice(&dir_path);
-                        if !child.ends_with(&[b'\\' as u16]) {
-                            child.push(b'\\' as u16);
-                        }
-                        child.extend_from_slice(name);
-                        children.push((child, idx));
-                    }
-                } else {
-                    frag.flags.push(0);
+                    flag |= ATTR_REPARSE;
+                }
+                frag.flags.push(flag);
+                // 符号链接 / 目录联接（junction）这里先不递归；建完索引后由
+                // expand_reparse_dirs 统一追加别名路径，避免遍历阶段死循环。
+                if is_dir && !is_reparse && depth < MAX_DEPTH {
+                    children.push((child_path(&dir_path, name), idx));
                 }
             });
         }
@@ -141,6 +218,132 @@ fn walk_subtree(start_path: Vec<u16>, root_name: String) -> Frag {
         }
     }
     frag
+}
+
+/// 把一个目录（通常是某个链接/junction 指向的真实目录，通过链接路径访问）的直接子项
+/// 追加到已有索引数组里，并递归处理普通子目录以及其内部嵌套的目录链接。
+fn walk_children_into(
+    names: &mut Vec<String>,
+    parents: &mut Vec<u32>,
+    flags: &mut Vec<u8>,
+    dir_path: &[u16],
+    dir_idx: u32,
+    depth: u32,
+    aliases: &mut Vec<(String, String)>,
+    followed: &mut usize,
+) {
+    let mut children: Vec<(Vec<u16>, u32, bool)> = Vec::new();
+    unsafe {
+        for_each_child(dir_path, |name, attrs| {
+            let idx = names.len() as u32;
+            names.push(String::from_utf16_lossy(name));
+            parents.push(dir_idx);
+            let is_reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+            let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
+            let mut flag = 0u8;
+            if is_dir {
+                flag |= ATTR_DIR;
+            }
+            if is_reparse {
+                flag |= ATTR_REPARSE;
+            }
+            flags.push(flag);
+            if is_dir && depth < MAX_FOLLOW_DEPTH {
+                children.push((child_path(dir_path, name), idx, is_reparse));
+            }
+        });
+    }
+
+    for (child, child_idx, is_reparse) in children {
+        if !is_reparse {
+            walk_children_into(names, parents, flags, &child, child_idx, depth + 1, aliases, followed);
+            continue;
+        }
+        if *followed >= MAX_FOLLOW_LINKS {
+            continue;
+        }
+        // 隐藏/系统 junction 多为 Windows 兼容性链接，不跟随
+        let pb = os_path(&child);
+        if let Ok(meta) = std::fs::symlink_metadata(&pb) {
+            if meta.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
+                continue;
+            }
+        } else {
+            continue;
+        }
+        let Some(target) = resolve_dir_link(&child) else {
+            continue; // 悬空链接
+        };
+        let logical = String::from_utf16_lossy(&child).to_lowercase();
+        let mapped = map_canonical(&logical, aliases);
+        if target == mapped || path_is_prefix(&target, &mapped) {
+            continue; // 自指或指向当前路径的祖先，跟随会死循环
+        }
+        if aliases.iter().any(|(l, t)| l == &mapped || t == &target) {
+            continue; // 这条 DFS 链上已经跟随过同一个链接/目标（互指环）
+        }
+        *followed += 1;
+        aliases.push((mapped, target));
+        walk_children_into(names, parents, flags, &child, child_idx, depth + 1, aliases, followed);
+        aliases.pop();
+    }
+}
+
+/// 对已有索引中的目录链接 / junction 追加一份「链接路径下的子树」。
+///
+/// 这样在 GUI 和 CLI 中搜索同一个文件名时，会同时出现：
+/// - 本地真实路径（例如 `E:\agent-resource\dou\ppt-master\SKILL.md`）
+/// - 软链接/junction 路径（例如 `C:\...\.user_skills\ppt-master\SKILL.md`）
+///
+/// 只处理非隐藏、非系统的目录 reparse point；悬空链接跳过；环路会被截断。
+pub fn expand_reparse_dirs(idx: &mut Index) {
+    let links: Vec<(u32, String)> = (0..idx.len())
+        .filter_map(|i| {
+            let f = idx.flags[i];
+            if f & (ATTR_REPARSE | ATTR_DIR) == (ATTR_REPARSE | ATTR_DIR) {
+                Some((i as u32, idx.path_of(i)))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let mut total_followed = 0usize;
+    for (link_idx, path) in links {
+        if total_followed >= MAX_FOLLOW_LINKS {
+            break;
+        }
+        let wide: Vec<u16> = path.encode_utf16().collect();
+        let pb = os_path(&wide);
+        // 只跟随用户创建的链接；Windows 自带的兼容性 junction 一般带隐藏/系统属性
+        let Ok(meta) = std::fs::symlink_metadata(&pb) else {
+            continue;
+        };
+        if meta.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 {
+            continue;
+        }
+        let Some(target) = resolve_dir_link(&wide) else {
+            continue; // 悬空 junction / 非目录
+        };
+        let logical = path.to_lowercase();
+        if target == logical || path_is_prefix(&target, &logical) {
+            continue; // 自指、指向祖先目录（如盘符根）的链接不展开
+        }
+
+        let mut aliases = vec![(logical, target)];
+        let mut followed = 1usize;
+        walk_children_into(
+            &mut idx.names,
+            &mut idx.parents,
+            &mut idx.flags,
+            &wide,
+            link_idx,
+            0,
+            &mut aliases,
+            &mut followed,
+        );
+        total_followed += followed;
+    }
 }
 
 pub fn walk_drive(drive: &str) -> Index {
@@ -164,20 +367,18 @@ pub fn walk_drive(drive: &str) -> Index {
             let is_reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
             let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
             if is_dir && !is_reparse {
-                let mut child: Vec<u16> = Vec::with_capacity(root_path.len() + name.len() + 1);
-                child.extend_from_slice(&root_path);
-                child.extend_from_slice(name);
-                top_dirs.push((child, nm));
+                top_dirs.push((child_path(&root_path, name), nm));
             } else {
                 names.push(nm);
                 parents.push(0);
-                flags.push(if is_reparse {
-                    ATTR_REPARSE
-                } else if is_dir {
-                    ATTR_DIR
-                } else {
-                    0
-                });
+                let mut flag = 0u8;
+                if is_dir {
+                    flag |= ATTR_DIR;
+                }
+                if is_reparse {
+                    flag |= ATTR_REPARSE;
+                }
+                flags.push(flag);
             }
         });
     }
@@ -242,5 +443,91 @@ pub fn walk_drive(drive: &str) -> Index {
         source: Source::Walk,
         build_ms: t0.elapsed().as_millis(),
         saved_at: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn path_prefix_and_canonical_helpers() {
+        assert!(path_is_prefix(r"c:", r"c:\link"));
+        assert!(path_is_prefix(r"c:\a", r"c:\a\b"));
+        assert!(!path_is_prefix(r"c:\a", r"c:\ab"));
+        assert!(path_is_prefix(r"c:\a", r"c:\a"));
+
+        let aliases = vec![
+            (r"c:\alias".to_string(), r"e:\real".to_string()),
+            (r"e:\real\sub\link2".to_string(), r"d:\other".to_string()),
+        ];
+        assert_eq!(
+            map_canonical(r"c:\alias\sub\link2\x.txt", &aliases),
+            r"d:\other\x.txt"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn expands_junction_and_avoids_cycle() {
+        let base = std::env::temp_dir().join(format!("rd-es-link-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("real");
+        let nested = real.join("sub");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(real.join("TargetFile.txt"), b"x").unwrap();
+        std::fs::write(nested.join("Nested.txt"), b"x").unwrap();
+
+        let link = base.join("link");
+        let status = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                link.to_str().unwrap(),
+                real.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success(), "创建 junction 失败");
+
+        // 在真实目录内再放一个指回真实目录的 junction，验证不会死循环
+        let cycle = real.join("loop");
+        let _ = Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                cycle.to_str().unwrap(),
+                real.to_str().unwrap(),
+            ])
+            .status();
+
+        // 直接验证链接路径下能展开出文件与嵌套目录，并且环检测生效
+        let mut names = vec![String::new(), "link".to_string(), "real".to_string()];
+        let mut parents = vec![ROOT, 0, 0];
+        let mut flags = vec![ATTR_DIR, ATTR_DIR | ATTR_REPARSE, ATTR_DIR];
+        let wide: Vec<u16> = link.to_string_lossy().encode_utf16().collect();
+        let mut aliases = vec![(
+            link.to_string_lossy().to_lowercase(),
+            real.to_string_lossy().to_lowercase(),
+        )];
+        let mut followed = 1usize;
+        walk_children_into(
+            &mut names,
+            &mut parents,
+            &mut flags,
+            &wide,
+            1,
+            0,
+            &mut aliases,
+            &mut followed,
+        );
+        assert!(names.iter().any(|n| n == "TargetFile.txt"));
+        assert!(names.iter().any(|n| n == "Nested.txt"));
+        assert!(names.len() < 50, "环检测失效，索引异常膨胀");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

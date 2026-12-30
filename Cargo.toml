@@ -1,0 +1,38 @@
+[package]
+name = "rd-eversearch"
+version = "0.1.0"
+edition = "2021"
+description = "RD-EverSearch：Rust × 大模型 的轻量文件搜索（NTFS MFT / USN 索引 + 毫秒级检索）"
+# 许可证：MIT + No Capture License (MITNC-1.1)，全文见根目录 LICENSE（非 OSI 开源许可）
+license-file = "LICENSE"
+
+[features]
+# 默认两个都编（开发用）；发行打包时用 --no-default-features --features gui / cli 各自单独编译，
+# 保证图形版 RD-EverSearch.exe 里没有命令行代码，命令行版 RD-EverSearch-CLI.exe 里没有图形界面代码。
+default = ["gui", "cli"]
+gui = []
+cli = []
+
+[lib]
+name = "rd_eversearch"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rd-eversearch"
+path = "src/bin/rd-eversearch.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "rd-eversearch-cli"
+path = "src/bin/rd-eversearch-cli.rs"
+required-features = ["cli"]
+
+[dependencies]
+# 零第三方依赖：体积小、编译快、无供应链风险
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

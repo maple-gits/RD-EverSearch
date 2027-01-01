@@ -19,8 +19,10 @@ use std::ffi::{c_void, OsString};
 use std::mem::zeroed;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::MetadataExt;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::{Condvar, Mutex};
 use std::time::Instant;
 
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -456,30 +458,41 @@ pub struct DeltaEntry {
 
 fn cmp_name_ci(a: &str, b: &str) -> Ordering {
     if a.is_ascii() && b.is_ascii() {
-        let mut ia = a.bytes().map(|c| c.to_ascii_lowercase());
-        let mut ib = b.bytes().map(|c| c.to_ascii_lowercase());
-        loop {
-            match (ia.next(), ib.next()) {
-                (Some(x), Some(y)) => {
-                    if x != y {
-                        return x.cmp(&y);
-                    }
+        let ia = a.bytes().map(|c| c.to_ascii_lowercase());
+        let ib = b.bytes().map(|c| c.to_ascii_lowercase());
+        return ia.cmp(ib);
+    }
+    // 非 ASCII 文件名比较不分配临时小写字符串；排序和二分查找会调用百万次。
+    let mut ia = a.chars().flat_map(|c| c.to_lowercase());
+    let mut ib = b.chars().flat_map(|c| c.to_lowercase());
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(x), Some(y)) => {
+                if x != y {
+                    return x.cmp(&y);
                 }
-                (None, None) => return Ordering::Equal,
-                (None, Some(_)) => return Ordering::Less,
-                (Some(_), None) => return Ordering::Greater,
             }
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
         }
-    } else {
-        a.to_lowercase().cmp(&b.to_lowercase())
     }
 }
 
-fn find_child(idx: &Index, order: &[u32], parent: u32, name: &str) -> Option<u32> {
+fn parent_range(idx: &Index, order: &[u32], parent: u32) -> Range<usize> {
     let lo = order.partition_point(|&i| idx.parents[i as usize] < parent);
-    let hi = order.partition_point(|&i| idx.parents[i as usize] <= parent);
-    let mut l = lo;
-    let mut r = hi;
+    let hi = lo + order[lo..].partition_point(|&i| idx.parents[i as usize] <= parent);
+    lo..hi
+}
+
+fn find_child_in(
+    idx: &Index,
+    order: &[u32],
+    range: Range<usize>,
+    name: &str,
+) -> Option<u32> {
+    let mut l = range.start;
+    let mut r = range.end;
     while l < r {
         let m = (l + r) / 2;
         let i = order[m] as usize;
@@ -492,88 +505,177 @@ fn find_child(idx: &Index, order: &[u32], parent: u32, name: &str) -> Option<u32
     None
 }
 
-#[derive(Clone, Copy)]
-enum ParentRef {
-    /// 已确定的最终全局下标（旧索引节点，或已写入根层增量的新节点）
-    Fixed(u32),
-    /// 当前分片内新增记录的下标，合并时再加分片基址
-    Local(u32),
+enum ScanJob {
+    /// 已存在于旧索引中的目录：只枚举直接子项并查找新增项
+    Existing {
+        path: Vec<u16>,
+        old_idx: u32,
+        depth: u32,
+    },
+    /// 新发现目录的整棵子树：所有后代都是新增项，不再查旧索引
+    NewDir {
+        path: Vec<u16>,
+        parent_global: u32,
+        depth: u32,
+    },
 }
 
-struct RawDelta {
-    parent: ParentRef,
-    name: String,
-    flag: u8,
+struct ScanQueue {
+    jobs: Mutex<VecDeque<ScanJob>>,
+    cv: Condvar,
+    pending: AtomicUsize,
 }
 
-fn scan_subtree(
-    start_path: Vec<u16>,
-    start_ref: ParentRef,
-    start_is_new: bool,
-    start_depth: u32,
-    idx: &Index,
-    order: &[u32],
-) -> Vec<RawDelta> {
-    let mut delta: Vec<RawDelta> = Vec::new();
-    let mut stack: Vec<(Vec<u16>, ParentRef, bool, u32)> =
-        vec![(start_path, start_ref, start_is_new, start_depth)];
+impl ScanQueue {
+    fn new() -> Self {
+        Self {
+            jobs: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            pending: AtomicUsize::new(0),
+        }
+    }
 
-    while let Some((dir_path, dir_ref, is_new, depth)) = stack.pop() {
-        let mut subdirs: Vec<(Vec<u16>, ParentRef, bool, u32)> = Vec::new();
+    fn push(&self, job: ScanJob) {
+        let mut q = self.jobs.lock().unwrap();
+        q.push_back(job);
+        self.pending.fetch_add(1, AtomicOrdering::SeqCst);
+        drop(q);
+        self.cv.notify_one();
+    }
+
+    fn pop(&self) -> Option<ScanJob> {
+        let mut q = self.jobs.lock().unwrap();
+        loop {
+            if let Some(job) = q.pop_front() {
+                return Some(job);
+            }
+            if self.pending.load(AtomicOrdering::SeqCst) == 0 {
+                return None;
+            }
+            q = self.cv.wait(q).unwrap();
+        }
+    }
+
+    fn done_one(&self) {
+        let _q = self.jobs.lock().unwrap();
+        if self.pending.fetch_sub(1, AtomicOrdering::SeqCst) == 1 {
+            self.cv.notify_all();
+        }
+    }
+}
+
+struct ScanWorker<'a> {
+    idx: &'a Index,
+    order: &'a [u32],
+    queue: &'a ScanQueue,
+    next_id: &'a AtomicU32,
+    out: Vec<(u32, DeltaEntry)>,
+}
+
+impl<'a> ScanWorker<'a> {
+    fn run_job(&mut self, job: ScanJob) {
+        match job {
+            ScanJob::Existing {
+                path,
+                old_idx,
+                depth,
+            } => self.scan_existing(path, old_idx, depth),
+            ScanJob::NewDir {
+                path,
+                parent_global,
+                depth,
+            } => self.scan_new_dir(path, parent_global, depth),
+        }
+    }
+
+    fn next_global_id(&self) -> u32 {
+        self.next_id.fetch_add(1, AtomicOrdering::Relaxed)
+    }
+
+    fn flag_of(attrs: u32) -> (bool, bool, u8) {
+        let is_reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
+        let mut flag = 0u8;
+        if is_dir {
+            flag |= ATTR_DIR;
+        }
+        if is_reparse {
+            flag |= ATTR_REPARSE;
+        }
+        (is_dir, is_reparse, flag)
+    }
+
+    fn scan_existing(&mut self, dir_path: Vec<u16>, old_parent: u32, depth: u32) {
+        let range = parent_range(self.idx, self.order, old_parent);
         unsafe {
             for_each_child(&dir_path, |name, attrs| {
                 let nm = String::from_utf16_lossy(name);
-                let is_reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-                let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
-                let mut flag = 0u8;
-                if is_dir {
-                    flag |= ATTR_DIR;
-                }
-                if is_reparse {
-                    flag |= ATTR_REPARSE;
-                }
-                let existing = if is_new {
-                    None
-                } else {
-                    match dir_ref {
-                        ParentRef::Fixed(old_parent) => find_child(idx, order, old_parent, &nm),
-                        ParentRef::Local(_) => None,
+                let (is_dir, is_reparse, flag) = Self::flag_of(attrs);
+                let existing = find_child_in(self.idx, self.order, range.clone(), &nm);
+                match existing {
+                    Some(i) => {
+                        if is_dir && !is_reparse && depth < MAX_DEPTH {
+                            self.queue.push(ScanJob::Existing {
+                                path: child_path(&dir_path, name),
+                                old_idx: i,
+                                depth: depth + 1,
+                            });
+                        }
                     }
-                };
-                let child_ref = match existing {
-                    Some(i) => ParentRef::Fixed(i),
                     None => {
-                        let local = delta.len() as u32;
-                        delta.push(RawDelta {
-                            parent: dir_ref,
-                            name: nm,
-                            flag,
-                        });
-                        ParentRef::Local(local)
+                        let id = self.next_global_id();
+                        self.out.push((
+                            id,
+                            DeltaEntry {
+                                parent: old_parent,
+                                name: nm,
+                                flag,
+                            },
+                        ));
+                        if is_dir && !is_reparse && depth < MAX_DEPTH {
+                            self.queue.push(ScanJob::NewDir {
+                                path: child_path(&dir_path, name),
+                                parent_global: id,
+                                depth: depth + 1,
+                            });
+                        }
                     }
-                };
-                if is_dir && !is_reparse && depth < MAX_DEPTH {
-                    subdirs.push((
-                        child_path(&dir_path, name),
-                        child_ref,
-                        existing.is_none(),
-                        depth + 1,
-                    ));
                 }
             });
         }
-        for item in subdirs.into_iter().rev() {
-            stack.push(item);
+    }
+
+    fn scan_new_dir(&mut self, dir_path: Vec<u16>, parent_global: u32, depth: u32) {
+        unsafe {
+            for_each_child(&dir_path, |name, attrs| {
+                let (is_dir, is_reparse, flag) = Self::flag_of(attrs);
+                let id = self.next_global_id();
+                self.out.push((
+                    id,
+                    DeltaEntry {
+                        parent: parent_global,
+                        name: String::from_utf16_lossy(name),
+                        flag,
+                    },
+                ));
+                if is_dir && !is_reparse && depth < MAX_DEPTH {
+                    self.queue.push(ScanJob::NewDir {
+                        path: child_path(&dir_path, name),
+                        parent_global: id,
+                        depth: depth + 1,
+                    });
+                }
+            });
         }
     }
-    delta
 }
 
 /// 扫描当前索引中尚不存在的「新增文件 / 新增目录」。
 ///
 /// 只建一个 4 字节/条的排序下标数组（约 2 MB/50 万条）用于按父目录 + 文件名查找，
 /// 不复制旧索引，也不保存 FRN / USN 等额外字段；新条目在 `apply_delta` 中原地追加。
-/// 顶层子树沿用 walk_drive 的小线程池并行扫描，各分片只收集真正新增的条目。
+/// 目录任务以单个目录为粒度交给线程池动态领取，避免某个顶层大目录（例如文档目录）
+/// 把耗时压在一条线程上；新条目分配全局下标后按分配顺序返回，保证父指针总是指向更早节点。
 /// 仅做增量补齐：已删除文件、改名和新的目录链接别名不在这里处理，按 F5 全量重建。
 pub fn scan_new_entries(idx: &Index) -> Vec<DeltaEntry> {
     let base = idx.len() as u32;
@@ -590,110 +692,48 @@ pub fn scan_new_entries(idx: &Index) -> Vec<DeltaEntry> {
     });
 
     let root_path: Vec<u16> = format!("{}\\", idx.drive).encode_utf16().collect();
-    let mut root_extra: Vec<RawDelta> = Vec::new();
-    let mut tasks: Vec<(Vec<u16>, ParentRef, bool, u32)> = Vec::new();
-    unsafe {
-        for_each_child(&root_path, |name, attrs| {
-            let nm = String::from_utf16_lossy(name);
-            let is_reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0;
-            let is_dir = attrs & FILE_ATTRIBUTE_DIRECTORY != 0;
-            let mut flag = 0u8;
-            if is_dir {
-                flag |= ATTR_DIR;
-            }
-            if is_reparse {
-                flag |= ATTR_REPARSE;
-            }
-            let existing = find_child(idx, &order, 0, &nm);
-            let child_ref = match existing {
-                Some(i) => ParentRef::Fixed(i),
-                None => {
-                    let p = root_extra.len() as u32;
-                    root_extra.push(RawDelta {
-                        parent: ParentRef::Fixed(0),
-                        name: nm,
-                        flag,
-                    });
-                    // root_extra 最先合并，所以这个下标就是最终全局下标
-                    ParentRef::Fixed(base + p)
-                }
-            };
-            if is_dir && !is_reparse {
-                tasks.push((
-                    child_path(&root_path, name),
-                    child_ref,
-                    existing.is_none(),
-                    1,
-                ));
-            }
-        });
-    }
+    let queue = ScanQueue::new();
+    queue.push(ScanJob::Existing {
+        path: root_path,
+        old_idx: 0,
+        depth: 0,
+    });
+    let next_id = AtomicU32::new(base);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 16);
 
-    let ntasks = tasks.len();
-    let mut frags: Vec<Option<Vec<RawDelta>>> = (0..ntasks).map(|_| None).collect();
-    if ntasks > 0 {
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .clamp(1, 8)
-            .min(ntasks);
-        if threads <= 1 || ntasks == 1 {
-            for (k, (path, parent, is_new, depth)) in tasks.into_iter().enumerate() {
-                frags[k] = Some(scan_subtree(path, parent, is_new, depth, idx, &order));
-            }
-        } else {
-            let queue: Mutex<VecDeque<(usize, Vec<u16>, ParentRef, bool, u32)>> = Mutex::new(
-                tasks
-                    .into_iter()
-                    .enumerate()
-                    .map(|(k, (path, parent, is_new, depth))| {
-                        (k, path, parent, is_new, depth)
-                    })
-                    .collect(),
-            );
-            let slots: Vec<Mutex<Option<Vec<RawDelta>>>> =
-                (0..ntasks).map(|_| Mutex::new(None)).collect();
-            std::thread::scope(|scope| {
-                for _ in 0..threads {
-                    scope.spawn(|| loop {
-                        let task = queue.lock().unwrap().pop_front();
-                        match task {
-                            Some((k, path, parent, is_new, depth)) => {
-                                let frag = scan_subtree(path, parent, is_new, depth, idx, &order);
-                                *slots[k].lock().unwrap() = Some(frag);
-                            }
-                            None => break,
-                        }
-                    });
+    let parts: Vec<Vec<(u32, DeltaEntry)>> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let queue = &queue;
+            let order = &order;
+            let next_id = &next_id;
+            handles.push(scope.spawn(move || {
+                let mut worker = ScanWorker {
+                    idx,
+                    order,
+                    queue,
+                    next_id,
+                    out: Vec::new(),
+                };
+                while let Some(job) = queue.pop() {
+                    worker.run_job(job);
+                    queue.done_one();
                 }
-            });
-            frags = slots.into_iter().map(|m| m.into_inner().unwrap()).collect();
+                worker.out
+            }));
         }
-    }
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("scan worker panicked"))
+            .collect()
+    });
 
-    let mut delta: Vec<DeltaEntry> = Vec::new();
-    for r in root_extra {
-        delta.push(DeltaEntry {
-            parent: 0,
-            name: r.name,
-            flag: r.flag,
-        });
-    }
-    for frag in frags.into_iter().flatten() {
-        let frag_base = base + delta.len() as u32;
-        for r in frag {
-            let parent = match r.parent {
-                ParentRef::Fixed(x) => x,
-                ParentRef::Local(n) => frag_base + n,
-            };
-            delta.push(DeltaEntry {
-                parent,
-                name: r.name,
-                flag: r.flag,
-            });
-        }
-    }
-    delta
+    let mut all: Vec<(u32, DeltaEntry)> = parts.into_iter().flatten().collect();
+    all.sort_unstable_by_key(|(id, _)| *id);
+    all.into_iter().map(|(_, e)| e).collect()
 }
 
 /// 把启动增量扫描的结果原地追加到既有索引，返回新增条目数。

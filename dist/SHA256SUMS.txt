@@ -1,2 +1,2 @@
-9284bd8683deea2b2522e551548e23336c60a0729b7b2d9fc66cdc1876ec57bc  RD-EverSearch-CLI-0.1.0-win64.zip
-eac46f02eeff04dbf84ce31260a4e37e1fc1bc21ccd16bd0ffc7cc70e04eb6d1  RD-EverSearch-Setup-0.1.0.exe
+6eedabbff2519e6e5ac8839ade62f02e9884175339e88fe51a622e19ee3feb86  RD-EverSearch-CLI-0.1.0-win64.zip
+fa4b8b7984180cbc3cf56a25f66cac3db50b4f9e52da8666fe162170cc58f720  RD-EverSearch-Setup-0.1.0.exe
